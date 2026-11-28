@@ -2,22 +2,13 @@
 
 2026-11-08 · @Louie
 
-This file holds requirements and settled decisions. `docs/tasks.md` is the task index (task files under `docs/tasks/`) and wins on M2–M5 detail. `docs/ui-conventions.md` covers layout and formats. All product questions are settled; new ones are decided and recorded under **Decisions** rather than left open here.
+This file holds requirements and settled decisions. Work items (features, bugs, their acceptance criteria and tasks) live in the factory queue: `factory board`, `factory show <id>`. `docs/ui-conventions.md` covers layout and formats. All product questions are settled; new ones are decided and recorded under **Decisions** rather than left open here.
 
 ## Status
 
-| Milestone | State |
-| --- | --- |
-| M0: Skeleton + GPUI spike | Done |
-| M1: Amex import, end to end | Done |
-| M2: Master CSVs + categorize | Done |
-| M3: Core views | Architecture refactor done; last feature lanes in progress (dashboard dock and pie chart, Categories add-rule rework, To categorize fixes), then scrollbars (3.26). Order: `docs/tasks.md` → *Picking the next task* |
-| M4: Simplii Visa, transfer pairing, near-match | Done |
-| M5: Export / restore | 5.1–5.3 done; acceptance tests (5.4) after M3 |
-| Final: performance at scale (task 3.55) | Last, after M5 |
-| After v1: M6–M10 (v1.1–v1.5) | Planned in `docs/tasks/post-v1.md`; starts when the user says so |
-
-The prototype fixes under **Roadmap** are tasks inside M3. Done tasks are archived in `docs/tasks/done.md`.
+v1 (M0–M5 and the performance-at-scale task) is complete. The post-v1
+milestones M6–M10 (v1.1–v1.5) are factory items 1–5, in backlog until the
+user says to start; see **Roadmap**. Finished work is in the git history.
 
 ## Overview
 
@@ -239,42 +230,25 @@ Decisions recorded in the sections above are not repeated. These are the remaini
 | Possible duplicates | Handled by near-match review at import, not as a flag, because identical repeat purchases are kept on purpose. |
 | Component kit | gpui-kit was verified in M0 for file drop, `BarChart`, virtual `DataTable` and `Select`. It has no multi-select. |
 | Commit versions | A tracked post-commit hook tags each `main` commit `vX.Y.Z` from its Conventional Commit type. |
-| Agent workflow | `CLAUDE.md` and `AGENTS.md`: one milestone at a time, continuing to the next without a check-in, through the end of v1. Two sub-agents in flight, picking from task lanes (`docs/tasks.md`). |
-| UI architecture (2026-11-11) | After a code review, the UI moves to idiomatic GPUI: one entity per page, a shared `Catalog` model that emits change events, keyed latest-wins DB jobs with a read connection, and shared `RenderOnce` components. This work goes before the remaining feature tasks (`docs/tasks/gpui.md` → *GPUI best practices*). |
+| Agent workflow (2026-11-28) | Work is tracked and built with `factory` (`../factory`): Claude Code writes features and bugs into its queue with the `factory-feature` skill, `factory run` builds them with overseer / builder / verifier agents onto the `factory` branch, and `factory land` moves `main`. Replaces the markdown task files and the orchestrator / sub-agent workflow. |
+| UI architecture (2026-11-11) | After a code review, the UI moves to idiomatic GPUI: one entity per page, a shared `Catalog` model that emits change events, keyed latest-wins DB jobs with a read connection, and shared `RenderOnce` components. This work goes before the remaining feature tasks (`docs/gpui.md` → *GPUI best practices*). |
 | Late items (2026-11-11) | The scale seed and timed performance budgets (3.55) run last, after M5. Default categories and merchant rules move to after v1. |
 
 ## Roadmap
 
-**v1:** the rest of M3 (the feature lanes, then 3.26), then 5.4, then task 3.55, in the order `docs/tasks.md` → *Picking the next task* gives.
+Each milestone is one factory item (spec, acceptance criteria, tasks) and lands as one
+tagged minor release.
 
-**After v1 (re-planned 2026-11-17):** M6 / v1.1 spending over time and top merchants, M7 / v1.2 flags, M8 / v1.3 recurring, M9 / v1.4 first-run defaults and CSV export, M10 / v1.5 more institutions. Tasks are in `docs/tasks/post-v1.md`.
-
-**Code review (2026-11-11):** four reviewers (database, backend, UI, design) audited the code. Their findings are tasks 3.64–3.91: correctness fixes, cheap scale fixes, the move to page entities and a shared data model, shared UI components, and a restructured `docs/ui-conventions.md`.
-
-**Prototype fixes** (feedback from 2026-11-08 onward; each is a task under `docs/tasks/`, ordered in `docs/tasks.md`)
-
-Open:
-
-- [ ] **Make every action feel instant.** *(Added 2026-11-11; 3.56 and 3.57 done; left: 3.47 + 3.54, then the timed budgets in 3.55, last.)* Filters, buttons and edits lag because every action reloads every page's data on one database thread, in order, with no way to skip stale work, and search reloads on every keystroke. Each action reloads only what it changes, newer requests replace queued ones, search waits for a pause in typing, edits show on screen before the database confirms them, and test-enforced time limits keep it fast as the data grows.
-- [ ] **Show a scrollbar on everything that scrolls.** *(Task 3.26, last in M3.)* Every scrollable region shows a scrollbar whenever its content overflows, visible without having to scroll first, and none when the content fits.
-- [x] **Make category dropdowns usable with thousands of categories.** *(Task 3.59.)* Every dropdown that picks a category becomes searchable: type to filter, match on both category and subcategory names, and show each result with its category so same-named subcategories can be told apart. Works from the keyboard and renders only the visible options.
-- [x] **Label the category type dropdown** with a visible "Category type" label. *(Task 3.60.)*
-- [x] **Make account selection on import clearer.** *(Task 3.61.)* Show the detected institution prominently next to the account selection. Account names exclude the institution, so the picker shows "Amex · Cobalt" from institution and name.
-- [x] **An app icon** instead of the default one. *(Task 3.63.)*
-- [ ] **Rearrange and resize the dashboard panels.** *(User request 2026-11-17; tasks 3.97, 3.100, 3.101.)* The panels form a dock of resizable splits you can drag into a new arrangement, with 12 px gaps between them and a scrollbar inside each panel; the layout is remembered.
-- [ ] **Spending by category as a pie chart.** *(User request 2026-11-17; task 3.99.)*
-- [ ] **Monthly bars' month labels aren't cut off.** *(User report 2026-11-17; task 3.98.)*
-- [ ] **A tidier add-rule form on the Categories page, with a match preview.** *(User request 2026-11-17; tasks 3.102, 3.103.)*
-- [ ] **Write the rule on To categorize.** *(User request 2026-11-15, repeated 2026-11-17; task 3.95.)*
-- [ ] **To categorize works after scrolling, and Rename matches the other buttons.** *(User reports 2026-11-17; tasks 3.105, 3.104.)*
-- The user's 2026-11-11 layout and polish requests (dashboard layout, Categories and Rules page clean-ups, button icons) are tasks 3.34–3.58 under `docs/tasks/`.
-
-Done (details in `docs/tasks/done.md`): app icon (3.63), monthly stacked bars (3.93), global filters (3.46), scrolling dashboard (3.45), Rules page redesign (3.58), rule matches panel (3.52), edit and delete rules (3.24), dashboard alignment (3.25), toasts (3.27), Rules page (3.28), show a row's rule (3.29), summary scrolls sideways (3.30), slimmer legend (3.31), Imports buttons (3.32), category / subcategory wording (3.33), Categories page sections (3.21, 3.23), responsive charts (3.15), aligned To categorize columns (3.21, 3.22), long lists render only visible rows (3.12, 3.19, 3.21; 3.55 checks it at scale), "Spend" renamed "Expense", semver tags on every commit, version in the sidebar (3.39).
-
-**After v1** (tasks in `docs/tasks/post-v1.md`)
+| Milestone | Release | What | Factory item |
+| --- | --- | --- | --- |
+| M6 | v1.1 | Spending over time and top merchants on the dashboard | 1 |
+| M7 | v1.2 | Flags: unusually large, new merchant, FX and fees | 2 |
+| M8 | v1.3 | Recurring charges and subscriptions | 3 |
+| M9 | v1.4 | First-run default categories and rules; CSV export of filtered rows | 4 |
+| M10 | v1.5 | More institutions: widen the parser trait | 5 |
 
 - v1.1: spend-over-time line (total or selected category, with income and net as optional series) and top merchants (total, count, average; click filters the table).
 - v1.2: flags with a review list; a dismissed flag never returns. Thresholds live in settings. Unusually large: above 3x the median for the merchant, or for the category if the merchant has fewer than 3 past charges. New merchant: first appearance of the cleaned name. FX / fees: foreign currency, or a description matching FX fee, interest, NSF, late fee or annual fee.
 - v1.3: recurring / subscriptions: detect regular cadence at a similar amount; show cadence, last charge, next expected charge and yearly cost; flag price increases and stopped subscriptions.
-- Default categories and merchant rules on first run, as specified under **Categorization** (moved out of v1 on 2026-11-11).
-- Later: more institutions, CSV export of filtered rows.
+- v1.4: default categories and merchant rules on first run, as specified under **Categorization**; CSV export of the rows the dashboard table shows.
+- v1.5: widen the parser trait (preamble rows, parser-supplied display names). The next institution needs a real export sample from the user first; never commit it. Revisit Simplii Visa's assumed format if a real Visa sample turns up.
