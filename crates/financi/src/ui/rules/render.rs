@@ -27,9 +27,9 @@ impl Render for RulesPage {
         // read those pickers — a hidden page defers the re-set until it
         // next renders or acts (the queue page's lazy-picker pattern).
         self.refresh_cat_pickers(window, cx);
-        // 3.59: the menu width both category pickers share: the longest
-        // "Category › Subcategory" label up to 320 px.
-        let cat_menu_w = sub_choices_menu_width(&self.catalog.read(cx).cat_choices());
+        // 014 T1: the menu width both category pickers share, cached in
+        // the catalog with the grouped items.
+        let cat_menu_w = self.catalog.read(cx).cat_menu_width();
         let (muted, fg, danger, border, success, primary) = {
             let theme = cx.theme();
             (

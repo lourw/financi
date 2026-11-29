@@ -241,6 +241,59 @@ fn perf_rules_page_scrolls_at_1000(cx: &mut TestAppContext) {
     report("frame while wheeling 1 000 rules", &times, FRAME);
 }
 
+/// 014 AC1: the To-categorize row's category picker at 600 sub-categories
+/// in 60 parents (`seed_600_picker_world`): opening the menu, typing a
+/// 3-letter filter and wheeling the open menu each stay under `FRAME`
+/// median. T1's shared `Rc` list and cached menu width are what keep the
+/// per-frame work to the visible rows.
+#[gpui::test]
+#[ignore = "scale perf (014): cargo test --release -p financi --bin financi -- ui::tests::perf --ignored"]
+fn perf_category_picker_600(cx: &mut TestAppContext) {
+    use super::category_picker::{
+        close_picker_menu, open_picker_menu, open_picker_queue_on, seed_600_picker_world,
+        type_into_menu,
+    };
+
+    let (handle, _shell) = open_picker_queue_on(cx, seed_600_picker_world);
+    // Warm-up (first open pays the allocator and popover init), then the
+    // timed passes: each re-opens the picker the user's own way, from a
+    // closed menu.
+    open_picker_menu(cx, handle);
+    let mut times = Vec::new();
+    for _ in 0..5 {
+        close_picker_menu(cx, handle);
+        let started = Instant::now();
+        open_picker_menu(cx, handle);
+        times.push(started.elapsed());
+    }
+    report("opening the 600-item picker", &times, FRAME);
+    // Typing a 3-letter filter, one keystroke at a time — each pays the
+    // keystroke, the shared-list filter and the menu rebuild. "sub" is
+    // every row's name prefix, so each keystroke filters the full 600
+    // rows and the menu stays full (an unmatched query would empty it,
+    // measuring a rebuild to nothing and leaving the wheel phase no row
+    // to aim at).
+    let mut times = Vec::new();
+    for ch in ["s", "u", "b"] {
+        let started = Instant::now();
+        type_into_menu(cx, handle, ch);
+        times.push(started.elapsed());
+    }
+    report("typing a filter in the 600-item picker", &times, FRAME);
+    // Scrolling the open menu: the list is virtual, so a frame draws the
+    // visible rows of the filtered menu. Aim once, at the first row's
+    // centre — the rows scroll under the pointer, the popup does not.
+    let at = viewport_centre(bounds(cx, handle, "cat:sub-choice:Cat 000 › Sub 000-00"));
+    let mut times = Vec::new();
+    for _ in 0..8 {
+        wheel(cx, handle, at, 0., -240.);
+        let started = Instant::now();
+        draw_frame(cx, handle);
+        times.push(started.elapsed());
+    }
+    report("wheeling the 600-item picker menu", &times, FRAME);
+}
+
 /// The matches panel at 10 000+ matches: the LARGE shape (1 000 rules /
 /// 100 000 rows) plus one inserted catch-all regex rule — every scale
 /// descriptor carries a `#NNN` token, so focusing it opens the panel on

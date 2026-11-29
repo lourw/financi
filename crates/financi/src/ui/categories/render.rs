@@ -30,9 +30,9 @@ impl Render for CategoriesPage {
             let theme = cx.theme();
             (theme.muted_foreground, theme.border, theme.danger)
         };
-        // 3.59: the Delete picker's menu width: the longest "Category ›
-        // Subcategory" label up to 320 px (items fed lazily above, 3.54).
-        let delete_menu_w = sub_choices_menu_width(&self.catalog.read(cx).cat_choices());
+        // 014 T1: the Delete picker's menu width, cached in the catalog
+        // with the grouped items (items fed lazily above, 3.54).
+        let delete_menu_w = self.catalog.read(cx).cat_menu_width();
         // 3.84: the button whose write the DB is running renders loading,
         // disabled, until the answer arrives (the Rules page's 3.40
         // pattern; `cat_pending` is this page's one write slot).

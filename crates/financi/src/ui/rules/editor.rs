@@ -169,11 +169,11 @@ impl RulesPage {
         }
         self.cat_pickers_need_items = false;
         if let Some(items) = self.cat_choices_held.clone() {
-            let items = SearchableVec::new((*items).clone());
-            self.rule_target
-                .update(cx, |s, cx| s.set_items(items.clone(), window, cx));
+            self.rule_target.update(cx, |s, cx| {
+                s.set_items(SubChoices::new(Rc::clone(&items)), window, cx)
+            });
             self.move_rules_target
-                .update(cx, |s, cx| s.set_items(items, window, cx));
+                .update(cx, |s, cx| s.set_items(SubChoices::new(items), window, cx));
             #[cfg(test)]
             self.cat_picker_sets.set(self.cat_picker_sets.get() + 2);
         }

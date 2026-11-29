@@ -308,8 +308,9 @@ impl CategoriesPage {
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("New name"));
         let move_target =
             cx.new(|cx| SelectState::new(Names::new(), None, window, cx).searchable(true));
-        let delete_target = cx
-            .new(|cx| SelectState::new(SubChoices::new(vec![]), None, window, cx).searchable(true));
+        let delete_target = cx.new(|cx| {
+            SelectState::new(SubChoices::new(Rc::new(vec![])), None, window, cx).searchable(true)
+        });
         Self {
             db,
             writes_blocked,
@@ -499,9 +500,8 @@ impl CategoriesPage {
         }
         self.cat_pickers_need_items = false;
         if let Some(items) = self.cat_choices_held.clone() {
-            self.delete_target.update(cx, |s, cx| {
-                s.set_items(SearchableVec::new((*items).clone()), window, cx)
-            });
+            self.delete_target
+                .update(cx, |s, cx| s.set_items(SubChoices::new(items), window, cx));
             #[cfg(test)]
             self.cat_picker_sets.set(self.cat_picker_sets.get() + 1);
         }

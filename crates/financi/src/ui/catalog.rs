@@ -269,10 +269,15 @@ pub(super) struct Catalog {
     cat_colors: Rc<HashMap<i64, usize>>,
     /// 3.59: the shared grouped category-picker items — one `SelectGroup`
     /// per parent category, its children as `SubChoice` rows. A pure
-    /// function of the tree, rebuilt with it; every category picker wraps
-    /// a clone in its own `SearchableVec` (the filter state is per picker).
+    /// function of the tree, rebuilt with it; every category picker
+    /// wraps one `Rc` of this in its own [`SubChoices`] delegate (the
+    /// filter state is per picker, 014 T1).
     /// `Rc::ptr_eq` on the accessor is the "did the tree change" test.
     cat_choices: Rc<Vec<SelectGroup<SubChoice>>>,
+    /// 014 T1: [`sub_choices_menu_width`] of the current `cat_choices`,
+    /// cached with it — the picker pages read it every frame and must
+    /// not re-scan the tree to get it.
+    cat_menu_width: Pixels,
     /// 3.85 test hook: rebuild counts per derived cache, asserted by
     /// `caches_rebuild_only_when_their_inputs_change`.
     #[cfg(test)]
@@ -291,6 +296,7 @@ impl Catalog {
             rule_labels: Rc::new(HashMap::new()),
             cat_colors: Rc::new(HashMap::new()),
             cat_choices: Rc::new(Vec::new()),
+            cat_menu_width: sub_choices_menu_width(&[]),
             #[cfg(test)]
             cache_rebuilds: std::cell::Cell::new((0, 0, 0)),
         }
@@ -321,6 +327,12 @@ impl Catalog {
     /// from a clone whenever this pointer changes.
     pub(super) fn cat_choices(&self) -> Rc<Vec<SelectGroup<SubChoice>>> {
         Rc::clone(&self.cat_choices)
+    }
+
+    /// The grouped pickers' cached menu width (014 T1) — the value of
+    /// [`sub_choices_menu_width`] for the current [`Self::cat_choices`].
+    pub(super) fn cat_menu_width(&self) -> Pixels {
+        self.cat_menu_width
     }
 
     /// The reader dependency map: the sections `domains` reloads.
@@ -499,8 +511,10 @@ impl Catalog {
             }
             self.cat_colors = Rc::new(colors);
             // 3.59: the grouped picker items are a pure function of the
-            // tree too — built once here, shared by every picker.
+            // tree too — built once here, shared by every picker. 014 T1:
+            // the menu width is cached with them.
             self.cat_choices = Rc::new(sub_choice_groups(&self.snap.tree));
+            self.cat_menu_width = sub_choices_menu_width(&self.cat_choices);
             #[cfg(test)]
             self.bump_cache(1);
         }

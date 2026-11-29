@@ -553,8 +553,9 @@ impl RulesPage {
         );
         // 3.58: the Move picker is searchable (a long category list);
         // 3.59: its items are the shared grouped sub-categories.
-        let move_rules_target = cx
-            .new(|cx| SelectState::new(SubChoices::new(vec![]), None, window, cx).searchable(true));
+        let move_rules_target = cx.new(|cx| {
+            SelectState::new(SubChoices::new(Rc::new(vec![])), None, window, cx).searchable(true)
+        });
         // The add-rule row and its editor (3.24, 3.28): rendered by both
         // the Categories page and the Rules page.
         let rule_pattern = cx.new(|cx| {
@@ -643,7 +644,8 @@ impl RulesPage {
             rule_pattern,
             rule_regex: false,
             rule_target: cx.new(|cx| {
-                SelectState::new(SubChoices::new(vec![]), None, window, cx).searchable(true)
+                SelectState::new(SubChoices::new(Rc::new(vec![])), None, window, cx)
+                    .searchable(true)
             }),
             pattern_preview: None,
             pattern_preview_task: None,

@@ -3,7 +3,12 @@
 //! converted picker uses) over a deliberately large tree: 200 categories
 //! with 10 sub-categories each, plus two same-named sub-categories.
 
+use std::rc::Rc;
+
+use gpui_kit::component::searchable_list::SearchableListDelegate as _;
+
 use super::*;
+use crate::ui::SubChoices;
 
 const PICKER_MERCHANT: &str = "PICKER MERCHANT";
 
@@ -47,9 +52,54 @@ fn seed_picker_world(conn: &financi_db::rusqlite::Connection) {
     }
 }
 
+/// 014 T1: the 600-item scale fixture — 60 parents × 10 children (602
+/// rows counting the two "Duplicate" sub-categories under Cat 000 and
+/// Cat 001) and one merchant group of a single uncategorized row.
+pub(super) fn seed_600_picker_world(conn: &financi_db::rusqlite::Connection) {
+    let acct = create_account(conn, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+    conn.execute(
+        "INSERT INTO imports (account_id, parser_id, file_name, imported_at, header_raw,
+                              encoding, has_bom, line_ending, trailing_newline, row_count)
+         VALUES (?1, 'amex', 'seed.csv', '2026-11-01', X'00', 'utf-8', 0, 'lf', 0, 0)",
+        [acct],
+    )
+    .unwrap();
+    let import = conn.last_insert_rowid();
+    for c in 0..60 {
+        let parent = financi_db::categories::create_parent(
+            conn,
+            &format!("Cat {c:03}"),
+            CategoryKind::Expense,
+        )
+        .unwrap();
+        for n in 0..10 {
+            financi_db::categories::create_child(conn, parent, &format!("Sub {c:03}-{n:02}"))
+                .unwrap();
+        }
+        if c < 2 {
+            financi_db::categories::create_child(conn, parent, "Duplicate").unwrap();
+        }
+    }
+    conn.execute(
+        "INSERT INTO transactions (account_id, import_id, source_line, raw_bytes,
+                                   row_hash, posted_date, amount_cents, description_raw)
+         VALUES (?1, ?2, 0, X'00', 'picker600-hash', '2026-11-01', -1000, ?3)",
+        (acct, import, PICKER_MERCHANT),
+    )
+    .unwrap();
+}
+
 /// Open the shell over `seed_picker_world` and show the queue, rows built.
 fn open_picker_queue(cx: &mut TestAppContext) -> (gpui::AnyWindowHandle, Entity<Shell>) {
-    let (handle, shell) = open_shell(cx, seed_picker_world);
+    open_picker_queue_on(cx, seed_picker_world)
+}
+
+/// 014 T1: [`open_picker_queue`] over an arbitrary fixture.
+pub(super) fn open_picker_queue_on(
+    cx: &mut TestAppContext,
+    seed: fn(&financi_db::rusqlite::Connection),
+) -> (gpui::AnyWindowHandle, Entity<Shell>) {
+    let (handle, shell) = open_shell(cx, seed);
     wait_until(cx, "the queue loads", |cx| {
         shell.read(cx).catalog.read(cx).snap.queue.len() == 1
     });
@@ -63,15 +113,26 @@ fn open_picker_queue(cx: &mut TestAppContext) -> (gpui::AnyWindowHandle, Entity<
 
 /// Open the row's picker menu with a real click (the 3.53 pattern: two
 /// frames so the deferred popover lays out and paints its rows).
-fn open_picker_menu(cx: &mut TestAppContext, handle: gpui::AnyWindowHandle) {
+pub(super) fn open_picker_menu(cx: &mut TestAppContext, handle: gpui::AnyWindowHandle) {
     click(cx, handle, format!("queue:picker-col:{PICKER_MERCHANT}"));
     draw_frame(cx, handle);
     draw_frame(cx, handle);
 }
 
+/// 014 T2: close the row's picker menu if it is open — a trigger click
+/// while the menu is open only closes the popup (gpui-component's
+/// `Select` binds no trigger handler while open), so this leaves the
+/// closed state `perf_category_picker_600` re-opens from.
+pub(super) fn close_picker_menu(cx: &mut TestAppContext, handle: gpui::AnyWindowHandle) {
+    if paints(cx, handle, "cat:sub-choice:Cat 000 › Sub 000-00") {
+        click(cx, handle, format!("queue:picker-col:{PICKER_MERCHANT}"));
+        draw_frame(cx, handle);
+    }
+}
+
 /// Type `text` into whatever holds focus — the menu's search box once the
 /// picker is open — and paint.
-fn type_into_menu(cx: &mut TestAppContext, handle: gpui::AnyWindowHandle, text: &str) {
+pub(super) fn type_into_menu(cx: &mut TestAppContext, handle: gpui::AnyWindowHandle, text: &str) {
     {
         let mut window = VisualTestContext::from_window(handle, cx);
         window.simulate_input(text);
@@ -189,5 +250,132 @@ fn two_same_named_subcategories_both_appear_with_their_categories(cx: &mut TestA
     assert!(
         paints(cx, handle, "cat:sub-choice:Cat 001 › Duplicate"),
         "the second one shows too — same name, different parent"
+    );
+}
+
+/// 014 T1: the rows a filtered delegate shows, as `(parent, name)` pairs —
+/// the filter result set AC2 asks the tests to assert.
+fn filtered_rows(d: &SubChoices, cx: &App) -> Vec<(String, String)> {
+    (0..d.sections_count(cx))
+        .flat_map(|section| {
+            (0..d.items_count(section)).map(move |row| {
+                let item = d
+                    .item(gpui_kit::component::IndexPath::new(row).section(section))
+                    .expect("a matched row");
+                (item.category.to_string(), item.name.to_string())
+            })
+        })
+        .collect()
+}
+
+/// 014 T1 (AC2): over the 600-item fixture the open menu's result set is
+/// exact — both same-named "Duplicate" rows, each labelled with its
+/// parent, and nothing else.
+#[gpui::test]
+fn picker_filters_600_subcategories(cx: &mut TestAppContext) {
+    let (handle, _shell) = open_picker_queue_on(cx, seed_600_picker_world);
+    open_picker_menu(cx, handle);
+    type_into_menu(cx, handle, "duplicate");
+    assert!(
+        paints(cx, handle, "cat:sub-choice:Cat 000 › Duplicate"),
+        "the first Duplicate paints, under its parent"
+    );
+    assert!(
+        paints(cx, handle, "cat:sub-choice:Cat 001 › Duplicate"),
+        "the second Duplicate paints too — same name, different parent"
+    );
+    assert!(
+        !paints(cx, handle, "cat:sub-choice:Cat 000 › Sub 000-00"),
+        "rows that do not match are gone from the menu"
+    );
+}
+
+/// 014 T1 (AC2): filtering the shared 600-sub-category list takes well
+/// under one frame, and its result set is exact: both same-named
+/// Duplicates with their parents, a case-insensitive match on either
+/// name half, and a parent's name listing all of its children.
+#[gpui::test]
+fn filtering_600_subcategories_takes_under_one_frame(cx: &mut TestAppContext) {
+    let (handle, shell) = open_picker_queue_on(cx, seed_600_picker_world);
+    with_window(cx, handle, |window, cx| {
+        let groups = shell.read(cx).catalog.read(cx).cat_choices();
+        let total: usize = groups.iter().map(|g| g.items.len()).sum();
+        assert!(total >= 600, "the fixture must reach AC2's scale: {total}");
+        // 014 T1 (AC3): the delegate wraps the catalog's `Rc` — no copy.
+        let mut d = SubChoices::new(Rc::clone(&groups));
+        let t0 = Instant::now();
+        _ = d.perform_search("duplicate", window, cx);
+        let filter = t0.elapsed();
+        assert_eq!(
+            filtered_rows(&d, cx),
+            vec![
+                ("Cat 000".to_string(), "Duplicate".to_string()),
+                ("Cat 001".to_string(), "Duplicate".to_string()),
+            ],
+            "case-insensitive match on the sub-category name, both \
+             same-named rows kept and shown with their parent"
+        );
+        _ = d.perform_search("SUB 042-07", window, cx);
+        assert_eq!(
+            filtered_rows(&d, cx),
+            vec![("Cat 042".to_string(), "Sub 042-07".to_string())],
+            "an upper-case query finds the lower-case sub-category"
+        );
+        _ = d.perform_search("cat 007", window, cx);
+        let kids = filtered_rows(&d, cx);
+        assert_eq!(kids.len(), 10, "a parent's name lists its children");
+        assert!(
+            kids.iter().all(|(parent, _)| parent == "Cat 007"),
+            "and only its children"
+        );
+        assert!(
+            filter < Duration::from_millis(16),
+            "filtering {total} sub-categories took {filter:?} — over one frame"
+        );
+    });
+}
+
+/// 014 T1 (AC3): a category change refreshes the one shared list and the
+/// cached menu width, and the open page's pickers pick it up — a child
+/// added while the To-categorize page is open lists in the row's picker
+/// menu, under its parent.
+#[gpui::test]
+fn changing_categories_updates_the_open_pages_pickers(cx: &mut TestAppContext) {
+    let (handle, shell) = open_picker_queue(cx);
+    let (list_before, width_before) = cx.update(|cx| {
+        let cat = shell.read(cx).catalog.read(cx);
+        (cat.cat_choices(), cat.cat_menu_width())
+    });
+    // A category write while the queue page is shown: a new parent and
+    // a child long enough to widen the cached menu — the fixture's
+    // longest label is 28 chars ("Transfers › Between Accounts",
+    // 294.8 px), so a 29-char one moves it (303.9 px, under the cap).
+    add_parent(cx, handle, &shell, "Home");
+    select_parent(cx, handle, &shell, "Home");
+    add_child(cx, handle, &shell, "Cleaning & Landscaping");
+    wait_idle(cx, &shell);
+    draw_frame(cx, handle);
+    // The shared list is a fresh `Rc` and the cached width refreshed
+    // with it — both read off the catalog, no per-frame tree scan.
+    let (list_after, width_after) = cx.update(|cx| {
+        let cat = shell.read(cx).catalog.read(cx);
+        (cat.cat_choices(), cat.cat_menu_width())
+    });
+    assert!(
+        !Rc::ptr_eq(&list_before, &list_after),
+        "a category change rebuilds the one shared list"
+    );
+    assert!(
+        f32::from(width_after) > f32::from(width_before),
+        "the cached menu width refreshed with the list: \
+         {width_before:?} -> {width_after:?}"
+    );
+    // And the open page's pickers hold the new list: the new child
+    // searches up in the row's menu, labelled with its parent.
+    open_picker_menu(cx, handle);
+    type_into_menu(cx, handle, "landscaping");
+    assert!(
+        paints(cx, handle, "cat:sub-choice:Home › Cleaning & Landscaping"),
+        "the open page's picker lists the new child under its parent"
     );
 }

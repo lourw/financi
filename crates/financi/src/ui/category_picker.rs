@@ -7,7 +7,8 @@
 //! [`SearchableVec`] so the menu opens with a focused search box
 //! (gpui-component's own machinery; nothing hand-rolled). `Catalog`
 //! builds the grouped list once per category change and every picker
-//! shares a clone of it.
+//! shares one `Rc` of it (014 T1): the [`SubChoices`] delegate wraps the
+//! `Rc` and keeps only the per-picker filter view.
 //!
 //! Why the *item* matches the query, not just the group title: a
 //! `SearchableVec` of groups keeps a group whose title matches even when
@@ -18,6 +19,10 @@
 //! task asks for ("typing a category name lists its subcategories").
 
 use super::*;
+
+use gpui_kit::component::IndexPath;
+use gpui_kit::component::searchable_list::SearchableListDelegate;
+
 pub(super) use gpui_kit::component::select::SelectGroup;
 
 /// One sub-category row of a category picker. The value is the
@@ -78,10 +83,119 @@ impl SearchableListItem for SubChoice {
     }
 }
 
-/// The pickers' delegate: grouped sub-categories, searchable. Each
-/// `SelectState` owns its own clone (the filter state lives in it); the
-/// shared cache in `Catalog` is the plain `Vec` these are built from.
-pub(super) type SubChoices = SearchableVec<SelectGroup<SubChoice>>;
+/// 014 T1: the pickers' delegate — the grouped items behind one shared
+/// `Rc` (the `Catalog` cache) plus the picker's own filter view. Wraps
+/// the `Rc` rather than using `SearchableVec`, which owns its `Vec`:
+/// with hundreds of categories that copied the whole grouped list into
+/// every picker. Now all pickers share one allocation and only the
+/// matched view is per-picker; a tree change lands via `set_items` with
+/// a newer `Rc` (`Rc::ptr_eq` on the accessor is the change test).
+#[derive(Clone)]
+pub(super) struct SubChoices {
+    groups: Rc<Vec<SelectGroup<SubChoice>>>,
+    /// One entry per visible group: its index into `groups` and, while
+    /// searching, the indices of its matching rows (`None` = all rows).
+    matched: Vec<MatchedGroup>,
+}
+
+/// The per-group slice of the filtered view (mirrors the crate's
+/// private `Matched` in `searchable_list::vec`).
+#[derive(Clone)]
+struct MatchedGroup {
+    ix: usize,
+    rows: Option<Vec<usize>>,
+}
+
+impl SubChoices {
+    /// Wrap the shared grouped list — every picker constructor takes
+    /// the `Catalog`'s `Rc` (014 T1).
+    pub(super) fn new(groups: Rc<Vec<SelectGroup<SubChoice>>>) -> Self {
+        Self {
+            matched: (0..groups.len())
+                .map(|ix| MatchedGroup { ix, rows: None })
+                .collect(),
+            groups,
+        }
+    }
+
+    fn matched_group(&self, ix: usize) -> Option<(&MatchedGroup, &SelectGroup<SubChoice>)> {
+        let matched = self.matched.get(ix)?;
+        Some((matched, self.groups.get(matched.ix)?))
+    }
+}
+
+impl SearchableListDelegate for SubChoices {
+    type Item = SubChoice;
+
+    fn sections_count(&self, _: &App) -> usize {
+        self.matched.len()
+    }
+
+    fn items_count(&self, section: usize) -> usize {
+        self.matched_group(section).map_or(0, |(matched, group)| {
+            matched.rows.as_ref().map_or(group.items.len(), Vec::len)
+        })
+    }
+
+    #[allow(deprecated)]
+    fn section(&self, section: usize) -> Option<AnyElement> {
+        let (_, group) = self.matched_group(section)?;
+        Some(group.title.clone().into_any_element())
+    }
+
+    fn item(&self, ix: IndexPath) -> Option<&Self::Item> {
+        let (matched, group) = self.matched_group(ix.section)?;
+        let row = match &matched.rows {
+            Some(rows) => *rows.get(ix.row)?,
+            None => ix.row,
+        };
+        group.items.get(row)
+    }
+
+    fn position<V>(&self, value: &V) -> Option<IndexPath>
+    where
+        Self::Item: SearchableListItem<Value = V>,
+        V: PartialEq,
+    {
+        for section in 0..self.matched.len() {
+            for row in 0..self.items_count(section) {
+                let ix = IndexPath::default().section(section).row(row);
+                if self.item(ix).is_some_and(|item| item.value() == value) {
+                    return Some(ix);
+                }
+            }
+        }
+        None
+    }
+
+    /// The same matching `SearchableVec<SearchableGroup<_>>` did: keep
+    /// a group when any row matches (with just those rows) or when the
+    /// parent name matches (with all rows) — 3.59.
+    fn perform_search(&mut self, query: &str, _: &mut Window, _: &mut App) -> Task<()> {
+        let q = query.to_lowercase();
+        self.matched = self
+            .groups
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, group)| {
+                let rows: Vec<usize> = group
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, item)| item.matches(query))
+                    .map(|(row, _)| row)
+                    .collect();
+                (!rows.is_empty() || group.title.to_lowercase().contains(&q)).then_some(
+                    MatchedGroup {
+                        ix,
+                        rows: Some(rows),
+                    },
+                )
+            })
+            .collect();
+        Task::ready(())
+    }
+}
 
 /// 3.59: the picker items for a category tree — one group per parent
 /// that has children (an empty group would be a header with no pickable

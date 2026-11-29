@@ -250,10 +250,8 @@ impl QueuePage {
             .picker_items
             .clone()
             .unwrap_or_else(|| self.catalog.read(cx).cat_choices());
-        let picker = cx.new(|cx| {
-            SelectState::new(SearchableVec::new((*items).clone()), None, window, cx)
-                .searchable(true)
-        });
+        let picker = cx
+            .new(|cx| SelectState::new(SubChoices::new(items), None, window, cx).searchable(true));
         // 3.34: the row's Categorize button mirrors the picker — disabled
         // with no pick, enabled with one — so a confirmed pick re-renders
         // the rows. The subscription lives exactly as long as the picker.
@@ -559,14 +557,14 @@ impl Render for QueuePage {
                 let pickers: Vec<_> = self.pickers.borrow().values().cloned().collect();
                 for picker in pickers {
                     picker.update(cx, |s, cx| {
-                        s.set_items(SearchableVec::new((*items).clone()), window, cx)
+                        s.set_items(SubChoices::new(Rc::clone(&items)), window, cx)
                     });
                 }
             }
         }
-        // 3.59: menu width for the row pickers — the longest grouped
-        // label up to 320 px, computed once for the frame.
-        let picker_menu_w = sub_choices_menu_width(&self.catalog.read(cx).cat_choices());
+        // 014 T1: the row pickers' menu width is cached in the catalog
+        // with the grouped items — reading it costs nothing per frame.
+        let picker_menu_w = self.catalog.read(cx).cat_menu_width();
         let (muted, danger) = {
             let theme = cx.theme();
             (theme.muted_foreground, theme.danger)
