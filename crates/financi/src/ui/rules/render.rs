@@ -42,17 +42,6 @@ impl Render for RulesPage {
             )
         };
         let mono = cx.theme().mono_font_family.clone();
-        // 3.58: the header summary (ui-conventions *Rules*).
-        let summary = format!(
-            "{} rules · {} unused",
-            flow::count(self.rules.len() as i64),
-            flow::count(
-                self.rules
-                    .iter()
-                    .filter(|r| self.rule_uses.get(&r.id).copied().unwrap_or(0) == 0)
-                    .count() as i64
-            )
-        );
         // The "wins" marker follows [`winning_rule`] exactly, so the page
         // marks the rule the categoriser would actually apply (D5). 3.58:
         // the list filters on the debounced queries, so the marker moves
@@ -70,6 +59,23 @@ impl Render for RulesPage {
         // that changes no input rebuilds nothing. 3.58: the group sums
         // ride along with the same cache build.
         let items = self.rules_items_mut(cx);
+        // 3.58: the header summary (ui-conventions *Rules*). T2: the
+        // "M unused" count rides the items-cache build above — the header
+        // no longer walks every rule each frame.
+        let summary = format!(
+            "{} rules · {} unused",
+            flow::count(self.rules.len() as i64),
+            flow::count(self.rules_unused as i64)
+        );
+        // 3.52: with a rule focused the matches panel shows below the
+        // list. 3.85: built here, before the list's closures borrow the
+        // page, because the matches panel caches its items through
+        // `&mut self`.
+        let matches_el = if self.focused_rule.is_some() {
+            Some(self.matches_panel(cx))
+        } else {
+            None
+        };
         let sums = Rc::clone(&self.rules_group_sums);
         let editing = self.editing_rule;
         let edit_error = self.rule_error.is_some();
@@ -155,7 +161,10 @@ impl Render for RulesPage {
             .cells(move |this, item, _measuring, _window, cx| match item {
                 DataItem::Row { id, .. } => {
                     let id = *id as i64;
-                    let Some(rule) = this.rules.iter().find(|r| r.id == id) else {
+                    // T2: O(1) rule lookup through the id → index map
+                    // built with the items cache (was a scan per row).
+                    let Some(rule) = this.rules_index.get(&id).and_then(|&ix| this.rules.get(ix))
+                    else {
                         return Vec::new();
                     };
                     if this.editing_rule == Some(id) {
@@ -426,8 +435,9 @@ impl Render for RulesPage {
             );
         // 3.52: with a rule focused the panel splits — the list on top
         // (~55%), the matches panel below it (~45%), divided by a border.
-        // Both areas keep a minimum height and scroll independently.
-        let matches_el = self.focused_rule.is_some().then(|| self.matches_panel(cx));
+        // Both areas keep a minimum height and scroll independently; the
+        // element itself is built above, before the list closures borrow
+        // the page (3.85).
         let panel = panel(cx, false)
             .debug_selector(|| "rules:panel".into())
             .when(moving, |page| page.child(move_bar))

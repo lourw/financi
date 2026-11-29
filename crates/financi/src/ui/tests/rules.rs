@@ -3191,3 +3191,118 @@ fn the_matches_panel_shows_a_scrollbar_when_it_overflows(cx: &mut TestAppContext
     draw_frame(cx, handle);
     assert!(paints(cx, handle, last), "the position holds a redraw");
 }
+
+/// 3.85: the matches panel's items, pattern map and row lookup are cached
+/// per (focused rule, catalog generation): scrolling the panel and
+/// unrelated redraws rebuild none of them, while rows still paint from
+/// their O(1) index lookup; focusing another rule invalidates the cache.
+#[gpui::test]
+fn rule_matches_scroll_does_not_rebuild(cx: &mut TestAppContext) {
+    // Same fixture as the scrollbar test: 15 extra COFFEE rows so the
+    // panel overflows and has something to scroll.
+    let mut ids = (0i64, 0i64, 0i64, [0i64; 4]);
+    let mut last = 0i64;
+    let (handle, shell) = open_shell(cx, |c| {
+        ids = seed_rules_page(c);
+        let acct: i64 = c
+            .query_row("SELECT id FROM accounts LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        let import: i64 = c
+            .query_row("SELECT id FROM imports LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        for n in 0..15i64 {
+            c.execute(
+                "INSERT INTO transactions (account_id, import_id, source_line, raw_bytes,
+                                           row_hash, posted_date, amount_cents, description_raw)
+                 VALUES (?1, ?2, ?3, X'00', ?4, ?5, -1000, 'COFFEE ARENA')",
+                (
+                    acct,
+                    import,
+                    100 + n,
+                    format!("no-rebuild-hash-{n}"),
+                    format!("2026-10-{:02}", 15 - n),
+                ),
+            )
+            .unwrap();
+            if n == 14 {
+                last = c.last_insert_rowid();
+            }
+        }
+    });
+    let r1 = ids.3[0];
+    let r2 = ids.3[1];
+    wait_until(cx, "rules page fixture loaded", |cx| {
+        shell.read(cx).rules.len() == 4
+    });
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Rules, cx)));
+    click(cx, handle, format!("rules:row-{r1}"));
+    wait_until(cx, "19 matches loaded", |cx| {
+        let p = shell.read(cx).rules_page.read(cx);
+        !p.rule_matches_loading && p.rule_matches.len() == 19
+    });
+    resize_and_draw(cx, handle, 900., 560.);
+
+    let built = cx.update(|cx| {
+        let p = shell.read(cx).rules_page.read(cx);
+        p.matches_items_built.get()
+    });
+    assert!(built >= 1, "the loaded panel built its items once");
+
+    // Scrolling to the bottom paints new rows without rebuilding.
+    let max = cx.update(|cx| {
+        shell
+            .read(cx)
+            .rules_page
+            .read(cx)
+            .matches_scroll
+            .max_offset()
+            .y
+    });
+    assert!(f32::from(max) > 0., "19 matches overflow the panel");
+    with_window(cx, handle, |_, cx| {
+        shell
+            .read(cx)
+            .rules_page
+            .read(cx)
+            .matches_scroll
+            .set_offset(point(px(0.), -max));
+    });
+    draw_frame(cx, handle);
+    let after_scroll = cx.update(|cx| {
+        let p = shell.read(cx).rules_page.read(cx);
+        p.matches_items_built.get()
+    });
+    assert_eq!(
+        after_scroll, built,
+        "scrolling the matches panel rebuilds no items"
+    );
+    assert!(
+        paints(cx, handle, leaked(format!("rules:match-{last}"))),
+        "the scrolled-in row still paints from its cached item"
+    );
+
+    // An unrelated redraw rebuilds nothing either.
+    cx.update(|cx| shell.update(cx, |_, cx| cx.notify()));
+    draw_frame(cx, handle);
+    let after_redraw = cx.update(|cx| {
+        let p = shell.read(cx).rules_page.read(cx);
+        p.matches_items_built.get()
+    });
+    assert_eq!(after_redraw, built, "an unrelated redraw rebuilds no items");
+
+    // Focusing another rule is a new cache key: the panel rebuilds.
+    click(cx, handle, format!("rules:row-{r2}"));
+    wait_until(cx, "second rule focused", |cx| {
+        let p = shell.read(cx).rules_page.read(cx);
+        p.focused_rule == Some(r2) && !p.rule_matches_loading
+    });
+    draw_frame(cx, handle);
+    let after_focus = cx.update(|cx| {
+        let p = shell.read(cx).rules_page.read(cx);
+        p.matches_items_built.get()
+    });
+    assert!(
+        after_focus > built,
+        "a focus change invalidates the cached items"
+    );
+}

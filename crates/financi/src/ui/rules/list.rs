@@ -214,6 +214,21 @@ impl RulesPage {
             let (items, sums) = self.rules_page_items(cx);
             #[cfg(test)]
             self.rules_items_built.set(self.rules_items_built.get() + 1);
+            // T2: the id → index map and the "M unused" header count are
+            // built in the same pass — `rules_gen` is a fingerprint
+            // component, and `apply` bumps it whenever the rules or the
+            // Uses map moves, so both stay in step with the mirrors.
+            self.rules_index = self
+                .rules
+                .iter()
+                .enumerate()
+                .map(|(ix, r)| (r.id, ix))
+                .collect();
+            self.rules_unused = self
+                .rules
+                .iter()
+                .filter(|r| self.rule_uses.get(&r.id).copied().unwrap_or(0) == 0)
+                .count();
             self.rules_items_cache = Some(Rc::new(items));
             self.rules_group_sums = Rc::new(sums);
             self.rules_items_fp = Some(fp);
@@ -441,7 +456,11 @@ impl RulesPage {
     /// header, the muted `N · M decided by this rule` summary, and the
     /// matches as a heading-less [`DataList`] — deciding rows plain, the
     /// rest muted with a trailing "won by …" / "locked" tag (3.52).
-    pub(super) fn matches_panel(&self, cx: &Context<Self>) -> AnyElement {
+    /// 3.85: the items and the pattern map are cached per (focused rule,
+    /// [`RulesPage::rules_gen`], rows `Rc`), so a scroll or an unrelated
+    /// redraw reuses them; a row's `id` is its index into `rows`, making
+    /// the cell callback's row lookup O(1).
+    pub(super) fn matches_panel(&mut self, cx: &Context<Self>) -> AnyElement {
         let (fg, muted) = {
             let theme = cx.theme();
             (theme.foreground, theme.muted_foreground)
@@ -449,9 +468,11 @@ impl RulesPage {
         let mono = cx.theme().mono_font_family.clone();
         let rows = self.rule_matches.clone();
         let pattern = self.focused_rule.and_then(|id| {
-            self.rules
-                .iter()
-                .find(|r| r.id == id)
+            // T2: O(1) through the id → index map built with the items
+            // cache (render calls `rules_items_mut` before this).
+            self.rules_index
+                .get(&id)
+                .and_then(|&ix| self.rules.get(ix))
                 .map(|r| r.pattern.clone())
         });
         let decided = rows
@@ -474,21 +495,46 @@ impl RulesPage {
                 })
                 .into_any_element()
         } else {
-            let pattern_by_id: Rc<HashMap<i64, String>> = Rc::new(
-                self.rules
-                    .iter()
-                    .map(|r| (r.id, r.pattern.clone()))
-                    .collect(),
-            );
-            let items: Vec<DataItem> = rows
-                .iter()
-                .map(|row| DataItem::Row {
-                    id: row.transaction_id as usize,
-                    selected: false,
-                    selector: format!("rules:match-{}", row.transaction_id),
-                })
-                .collect();
-            DataList::new(cx.entity(), Self::matches_columns(), items)
+            // 3.85: build the items and the pattern map only when an input
+            // actually changed — focus, catalog generation or the rows `Rc`
+            // (a fresh load swaps it); every other frame reuses the cached
+            // `Rc`s, so scrolling the panel builds nothing.
+            let key = (self.focused_rule, self.rules_gen);
+            let stale = match self.matches_cache.as_ref() {
+                Some(c) => c.key != key || !Rc::ptr_eq(&c.rows, &rows),
+                None => true,
+            };
+            if stale {
+                let patterns: Rc<HashMap<i64, String>> = Rc::new(
+                    self.rules
+                        .iter()
+                        .map(|r| (r.id, r.pattern.clone()))
+                        .collect(),
+                );
+                let items: Rc<Vec<DataItem>> = Rc::new(
+                    rows.iter()
+                        .enumerate()
+                        .map(|(ix, row)| DataItem::Row {
+                            id: ix,
+                            selected: false,
+                            selector: format!("rules:match-{}", row.transaction_id),
+                        })
+                        .collect(),
+                );
+                #[cfg(test)]
+                self.matches_items_built
+                    .set(self.matches_items_built.get() + 1);
+                self.matches_cache = Some(MatchesCache {
+                    key,
+                    rows: rows.clone(),
+                    items,
+                    patterns,
+                });
+            }
+            let cache = self.matches_cache.as_ref().unwrap();
+            let items = Rc::clone(&cache.items);
+            let pattern_by_id = Rc::clone(&cache.patterns);
+            DataList::with_items(cx.entity(), Self::matches_columns(), items)
                 .hide_heading()
                 .scroll(self.matches_scroll.clone())
                 .selector("rules:matches-list")
@@ -496,7 +542,8 @@ impl RulesPage {
                     let DataItem::Row { id, .. } = item else {
                         return Vec::new();
                     };
-                    let Some(row) = rows.iter().find(|r| r.transaction_id == *id as i64) else {
+                    // 3.85: the item carries the row's index — O(1) lookup.
+                    let Some(row) = rows.get(*id) else {
                         return Vec::new();
                     };
                     let strong = row.status == RuleMatchStatus::Decides;

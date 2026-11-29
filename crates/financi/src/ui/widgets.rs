@@ -373,7 +373,13 @@ impl<V: Render> DataList<V> {
     /// A new list over `items` (rows and, between them, group headers)
     /// with the given columns. `host` is the page's own state entity.
     pub fn new(host: Entity<V>, columns: Vec<DataCol>, items: Vec<DataItem>) -> Self {
-        let items = Rc::new(items);
+        Self::with_items(host, columns, Rc::new(items))
+    }
+
+    /// 3.85: [`Self::new`] over a cached items `Rc`: a page that caches
+    /// its items between frames (the Rules page's matches panel) hands
+    /// the same `Rc` to every frame instead of copying the Vec.
+    pub fn with_items(host: Entity<V>, columns: Vec<DataCol>, items: Rc<Vec<DataItem>>) -> Self {
         let sizes = Rc::new(
             items
                 .iter()

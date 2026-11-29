@@ -97,6 +97,19 @@ type ItemsFingerprint = (
     u64,
 );
 
+/// 3.85: the cached matches-panel build — the cache key (the focused rule
+/// and [`RulesPage::rules_gen`]), the rows `Rc` the items index (pointer
+/// equality is the freshness test: a fresh load swaps the `Rc`), the
+/// [`DataItem`]s (a row's `id` is its index into `rows`, so the cell
+/// callback looks rows up in O(1)) and the rule-id → pattern map the
+/// "won by …" tags read.
+struct MatchesCache {
+    key: (Option<i64>, u64),
+    rows: Rc<Vec<RuleMatchRow>>,
+    items: Rc<Vec<DataItem>>,
+    patterns: Rc<HashMap<i64, String>>,
+}
+
 enum RulesItem {
     Group {
         /// Child-category id; also the collapse key.
@@ -203,6 +216,14 @@ pub(super) struct RulesPage {
     /// 3.52: the matches panel's own scroll handle (the list and the
     /// matches scroll independently).
     pub(in crate::ui) matches_scroll: VirtualListScrollHandle,
+    /// 3.85: the matches panel's cached items and pattern map (see
+    /// [`MatchesCache`]): keyed by (focused rule, [`RulesPage::rules_gen`],
+    /// rows `Rc`), so a scroll or an unrelated redraw reuses them and only
+    /// a focus change, a catalog reload or a fresh load rebuilds.
+    matches_cache: Option<MatchesCache>,
+    /// 3.85 test hook: how many times the matches items were built.
+    #[cfg(test)]
+    pub(super) matches_items_built: std::cell::Cell<usize>,
     /// 3.58: the search text the list filters by — applied 150 ms after
     /// typing stops (or on Enter), so a burst of keystrokes rebuilds the
     /// list once. The input's own value may run ahead of it.
@@ -223,6 +244,13 @@ pub(super) struct RulesPage {
     /// so a frame that changes nothing reuses the same `Rc`.
     rules_items_cache: Option<Rc<Vec<RulesItem>>>,
     rules_items_fp: Option<ItemsFingerprint>,
+    /// T2: the rule id → index into [`RulesPage::rules`] map, built with
+    /// the items cache: the row cells look their rule up in O(1) instead
+    /// of scanning the whole list per painted row.
+    rules_index: HashMap<i64, usize>,
+    /// T2: the header's "M unused" count, built with the items cache —
+    /// the header renders it without walking every rule each frame.
+    rules_unused: usize,
     /// 3.58: each group's summed Uses and Total (cents), built with the
     /// items and keyed by group (child-category) id — the group headers'
     /// trailing cells read it without re-walking the rules.
@@ -585,12 +613,17 @@ impl RulesPage {
             rule_matches_task: None,
             rule_matches_loading: false,
             matches_scroll: VirtualListScrollHandle::new(),
+            matches_cache: None,
+            #[cfg(test)]
+            matches_items_built: std::cell::Cell::new(0),
             rules_query: String::new(),
             rules_search_task: None,
             rules_test_query: String::new(),
             rules_tester_task: None,
             rules_items_cache: None,
             rules_items_fp: None,
+            rules_index: HashMap::new(),
+            rules_unused: 0,
             rules_group_sums: Rc::new(HashMap::new()),
             rules_gen: 0,
             next_temp_rule_id: -1,

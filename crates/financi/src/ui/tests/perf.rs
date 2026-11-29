@@ -241,6 +241,66 @@ fn perf_rules_page_scrolls_at_1000(cx: &mut TestAppContext) {
     report("frame while wheeling 1 000 rules", &times, FRAME);
 }
 
+/// The matches panel at 10 000+ matches: the LARGE shape (1 000 rules /
+/// 100 000 rows) plus one inserted catch-all regex rule — every scale
+/// descriptor carries a `#NNN` token, so focusing it opens the panel on
+/// every row. A frame there draws the rule rows above, the panel header
+/// and the visible matches; wheeling the panel never blows a frame.
+#[gpui::test]
+#[ignore = "scale perf (3.55): cargo test --release -p financi --bin financi -- ui::tests::perf --ignored"]
+fn perf_rule_matches_scroll_at_scale(cx: &mut TestAppContext) {
+    let mut conn = open_in_memory().unwrap();
+    let end = chrono::NaiveDate::from_ymd_opt(2026, 11, 7).unwrap();
+    let started = Instant::now();
+    let s = financi_db::seed::seed_scaled(&mut conn, end, financi_db::seed::LARGE).unwrap();
+    // The catch-all rule, inserted directly (the matches query reads the
+    // pattern live, so no categorisation re-run is needed): matches every
+    // descriptor, so the panel opens at `s.transactions` rows — well
+    // above the 10 000 the budget is set for.
+    conn.execute(
+        "INSERT INTO category_rules (pattern, is_regex, category_id)
+         VALUES ('#\\d+', 1,
+                 (SELECT MIN(id) FROM categories
+                   WHERE parent_id IS NOT NULL AND is_system = 0))",
+        [],
+    )
+    .unwrap();
+    let rule_id = conn.last_insert_rowid();
+    eprintln!(
+        "seeded {} rules / {} transactions + catch-all rule {rule_id} in {:?}",
+        s.rules,
+        s.transactions,
+        started.elapsed()
+    );
+    let (handle, shell) = open_shell_with_conn(cx, conn, temp_db_path());
+    wait_idle(cx, &shell);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Rules, cx)));
+    wait_idle(cx, &shell);
+    // Focus the catch-all rule (the row click's path) and wait for the
+    // matches to land.
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            s.rules_page
+                .update(cx, |p, cx| p.toggle_rule_focus(rule_id, cx))
+        });
+    });
+    wait_until(cx, "10 000+ matches loaded", |cx| {
+        let p = shell.read(cx).rules_page.read(cx);
+        !p.rule_matches_loading && p.rule_matches.len() >= 10_000
+    });
+    settle(cx, handle);
+    // The matches panel is the lower split of the page; aim its centre.
+    let at = viewport_centre(bounds(cx, handle, "rules:matches-area"));
+    let mut times = Vec::new();
+    for _ in 0..12 {
+        wheel(cx, handle, at, 0., -400.);
+        let started = Instant::now();
+        draw_frame(cx, handle);
+        times.push(started.elapsed());
+    }
+    report("frame while wheeling 10 000+ matches", &times, FRAME);
+}
+
 /// The Summary panel is not virtualized (3.100): at an All-time range
 /// over a 20-year seed the grid is ~80 category rows × ~240 month
 /// columns. A frame of it must still hold the budget; this is the test
