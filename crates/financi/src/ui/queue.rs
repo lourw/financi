@@ -10,22 +10,21 @@ use crate::ui::widgets::*;
 /// The To-categorize columns (3.22, on the `DataList` in 3.91): heading row
 /// and rows share the column definitions, and Merchant — the one flex
 /// column — absorbs a narrow window instead of pushing the picker and the
-/// Categorize button past the app's minimum width.
-const QUEUE_TXNS_W: f32 = 96.;
+/// Categorize button past the app's minimum width. 006 T1: the Transactions
+/// and Dates columns folded into the Merchant cell (muted count) and its
+/// tooltip (date range).
 const QUEUE_TOTAL_W: f32 = 100.;
-const QUEUE_DATES_W: f32 = 150.;
 const QUEUE_PICKER_W: f32 = 200.;
-/// 3.95: the Rule column — the row's pattern input and its regex switch
-/// (icon-only there with a "Regex" tooltip, the task's allowance for a
-/// tight row). At the minimum window the dates and Rule columns share
-/// what the flex Merchant column leaves: Merchant ellipsizes first and
-/// the input still fits a short pattern.
-const QUEUE_RULE_W: f32 = 150.;
-/// The `small` Categorize button's column, wide enough for the button so
-/// the flex Merchant column is what gives at the minimum window (3.16's
-/// heading-over-column rule now holds by construction: the heading and the
-/// rows share these widths).
-const QUEUE_CATEGORIZE_W: f32 = 110.;
+/// 006 T2: the row's rule controls moved into an Edit rule popover opened
+/// from the `DataList`'s reserved actions column — a single hover-revealed
+/// pencil (`row_action_button`, like the Rules page's row actions), so 28
+/// px and no column of its own.
+const QUEUE_RULE_ACTION_W: f32 = 28.;
+/// 006 T1: the Categorize column is a single ghost `xsmall` icon button
+/// (`row_action_button`) with a "Categorize" tooltip, so 32 px and an
+/// untitled heading — the tooltip names the action, and the narrower
+/// column gives Merchant even more room at the minimum window.
+const QUEUE_CATEGORIZE_W: f32 = 32.;
 
 /// 3.83: how far outside the rendered range a picker survives a prune — a
 /// screenful (24 rows at 40 px), so scrolling back by less than a page
@@ -620,15 +619,12 @@ impl Render for QueuePage {
                 .collect();
             let columns = vec![
                 DataCol::new("Merchant", Col::Flex, ColAlign::Left),
-                DataCol::new("Transactions", Col::Fixed(QUEUE_TXNS_W), ColAlign::Right),
                 DataCol::new("Total", Col::Fixed(QUEUE_TOTAL_W), ColAlign::Right),
-                DataCol::new("Dates", Col::Fixed(QUEUE_DATES_W), ColAlign::Left),
-                // 3.95: the row's rule pattern — input and regex switch —
-                // at a fixed width so Merchant stays the one column that
-                // gives at the minimum window.
-                DataCol::new("Rule", Col::Fixed(QUEUE_RULE_W), ColAlign::Left),
                 DataCol::new("Category", Col::Fixed(QUEUE_PICKER_W), ColAlign::Left),
-                DataCol::new("Categorize", Col::Fixed(QUEUE_CATEGORIZE_W), ColAlign::Left),
+                // 006 T1: the Categorize icon column is untitled — an
+                // icon-only action names itself on hover (ui-conventions
+                // *Interaction*).
+                DataCol::new("", Col::Fixed(QUEUE_CATEGORIZE_W), ColAlign::Left),
             ];
             panel
                 .child(
@@ -667,11 +663,12 @@ impl Render for QueuePage {
                             };
                             // 3.95: the row's rule pattern, built lazily
                             // with the picker (and pruned with it below).
-                            let input = if measuring {
-                                this.inputs.borrow().get(&merchant).cloned()
-                            } else {
-                                Some(this.input_for_row(&merchant, window, cx))
-                            };
+                            // 006 T2: it paints in the Edit rule popover
+                            // now, but it is still built here — the
+                            // popover's content borrows the entity.
+                            if !measuring {
+                                this.input_for_row(&merchant, window, cx);
+                            }
                             if !measuring {
                                 this.prune_visible(cx);
                             }
@@ -685,50 +682,87 @@ impl Render for QueuePage {
                             // and the tooltip still shows the full one.
                             // 3.34: normal weight `foreground` — the row's
                             // action is what stands out, not its label.
+                            // 006 T1: the Transactions and Dates columns
+                            // folded in — the count rides behind the name
+                            // as muted ` · N` (its `queue:txns-text:`
+                            // selector kept), and the tooltip grows the
+                            // count and `flow::date_range` line the Dates
+                            // column used to paint.
+                            let n = g.count;
                             let merchant_cell = div()
                                 .id(SharedString::from(format!("queue-merchant-{merchant}")))
                                 .w_full()
                                 .min_w_0()
                                 .overflow_hidden()
-                                .text_ellipsis()
                                 .debug_selector({
                                     let m = merchant.clone();
                                     move || format!("queue:merchant-col:{m}")
                                 })
                                 .tooltip({
                                     let full = merchant.clone();
+                                    let (first, last) = (g.first_date.clone(), g.last_date.clone());
                                     move |window, cx| {
                                         let tip = full.clone();
+                                        // Line 2 is the count and date
+                                        // range; its debug selector
+                                        // records the exact text so a
+                                        // test can pin it (the sidebar
+                                        // path-tooltip pattern).
+                                        let detail = format!(
+                                            "{} transactions · {}",
+                                            flow::count(n),
+                                            flow::date_range(&first, &last)
+                                        );
                                         Tooltip::element(move |_, _| {
                                             let sel =
                                                 format!("queue:merchant-tooltip:{}", tip.clone());
+                                            let detail_sel = format!(
+                                                "queue:merchant-tooltip-detail:{}:{}",
+                                                tip.clone(),
+                                                detail.clone()
+                                            );
                                             div()
                                                 .debug_selector(move || sel.clone())
                                                 .child(tip.clone())
+                                                .child(
+                                                    div()
+                                                        .text_color(muted)
+                                                        .debug_selector(move || detail_sel.clone())
+                                                        .child(detail.clone()),
+                                                )
                                         })
                                         .build(window, cx)
                                     }
                                 })
-                                .child(merchant.clone());
-                            // The Transactions cell is just the number
-                            // (3.22); its debug selector records the exact
-                            // text so a test can pin that.
-                            let n = g.count;
-                            let txns_cell = div()
-                                .w_full()
-                                .debug_selector({
-                                    let m = merchant.clone();
-                                    move || format!("queue:txns-col:{m}")
-                                })
                                 .child(
-                                    div()
-                                        .debug_selector({
-                                            let m = merchant.clone();
-                                            move || {
-                                                format!("queue:txns-text:{m}:{}", flow::count(n))
-                                            }
-                                        })
-                                        .child(flow::count(n)),
+                                    h_flex()
+                                        .items_center()
+                                        .min_w_0()
+                                        // Only the name ellipsizes…
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .child(merchant.clone()),
+                                        )
+                                        // …the muted count never does.
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .text_color(muted)
+                                                .debug_selector({
+                                                    let m = merchant.clone();
+                                                    move || {
+                                                        format!(
+                                                            "queue:txns-text:{m}:{}",
+                                                            flow::count(n)
+                                                        )
+                                                    }
+                                                })
+                                                .child(format!(" · {}", flow::count(n))),
+                                        ),
                                 );
                             let total_cell = div()
                                 .w_full()
@@ -737,83 +771,6 @@ impl Render for QueuePage {
                                     move || format!("queue:total-col:{m}")
                                 })
                                 .child(flow::money(g.total_cents));
-                            // 3.34: the dates are `text_sm` muted (the
-                            // list already sets `text_sm`).
-                            let dates_cell = div()
-                                .w_full()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .text_color(muted)
-                                .debug_selector({
-                                    let m = merchant.clone();
-                                    move || format!("queue:dates-col:{m}")
-                                })
-                                .child(flow::date_range(&g.first_date, &g.last_date));
-                            // 3.95: the row's rule — a pattern input whose
-                            // placeholder is the merchant (blank means the
-                            // merchant-name substring rule) and the regex
-                            // switch: the Rules page add-rule row's
-                            // control, off by default, here icon-only in
-                            // its `control_slot` with a "Regex" tooltip
-                            // (the task's allowance for the tight row).
-                            let is_regex = this
-                                .regexes
-                                .borrow()
-                                .get(&merchant)
-                                .copied()
-                                .unwrap_or(false);
-                            let rule_cell = div()
-                                .w_full()
-                                .debug_selector({
-                                    let m = merchant.clone();
-                                    move || format!("queue:rule-col:{m}")
-                                })
-                                .child(
-                                    h_flex()
-                                        .gap_1()
-                                        .items_center()
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .debug_selector({
-                                                    let m = merchant.clone();
-                                                    move || format!("queue:rule-input:{m}")
-                                                })
-                                                .child(match &input {
-                                                    // 3.105: while
-                                                    // measuring an
-                                                    // un-built row there
-                                                    // is no entity yet —
-                                                    // the fixed-width
-                                                    // column paints empty.
-                                                    Some(input) => Input::new(input)
-                                                        .aria_label("Rule pattern")
-                                                        .into_any_element(),
-                                                    None => div().into_any_element(),
-                                                }),
-                                        )
-                                        .child(control_slot(
-                                            format!("queue:regex-slot:{merchant}"),
-                                            format!("queue:regex-switch:{merchant}"),
-                                            Switch::new(SharedString::from(format!(
-                                                "queue-regex-{merchant}"
-                                            )))
-                                            .accessibility_label("Regex")
-                                            .tooltip("Regex")
-                                            .checked(is_regex)
-                                            .on_click(cx.listener({
-                                                let m = merchant.clone();
-                                                move |this, checked: &bool, _, cx| {
-                                                    this.regexes
-                                                        .borrow_mut()
-                                                        .insert(m.clone(), *checked);
-                                                    cx.notify();
-                                                }
-                                            })),
-                                        )),
-                                );
                             let picker_cell = div()
                                 .w_full()
                                 .debug_selector({
@@ -828,12 +785,15 @@ impl Render for QueuePage {
                                     None => div().into_any_element(),
                                 });
                             // 3.34: quiet and disabled until the row's
-                            // picker holds a category; `small` and outline
-                            // once one is picked — row-level buttons are
-                            // never primary (D12), so the page keeps its
-                            // one primary and only rows ready to apply are
-                            // clickable. The debug selector records the
-                            // state for tests.
+                            // picker holds a category. 006 T1: an
+                            // icon-only row action (`row_action_button`,
+                            // ui-conventions *Interaction*: icon-only
+                            // actions explain themselves on hover) — the
+                            // 32 px column has no room for a label, and
+                            // the "Categorize" tooltip names it. Row-level
+                            // buttons are never primary (D12), so only
+                            // rows ready to apply are clickable. The debug
+                            // selector records the state for tests.
                             let picked = picker
                                 .as_ref()
                                 .is_some_and(|picker| picker.read(cx).selected_value().is_some());
@@ -845,12 +805,11 @@ impl Render for QueuePage {
                                 })
                                 .child({
                                     let m = merchant.clone();
-                                    Button::new(SharedString::from(format!(
-                                        "categorize-{merchant}"
-                                    )))
-                                    .label("Categorize")
-                                    .small()
-                                    .outline()
+                                    row_action_button(
+                                        format!("categorize-{merchant}"),
+                                        IconName::Check,
+                                        "Categorize",
+                                    )
                                     .disabled(!picked)
                                     .debug_selector(move || {
                                         format!(
@@ -858,19 +817,29 @@ impl Render for QueuePage {
                                             if picked { "enabled" } else { "disabled" }
                                         )
                                     })
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.categorize_merchant(merchant.clone(), window, cx);
-                                    }))
+                                    .on_click(cx.listener(
+                                        move |this, _, window, cx| {
+                                            this.categorize_merchant(merchant.clone(), window, cx);
+                                        },
+                                    ))
                                 });
                             vec![
                                 ListCell::from(merchant_cell.into_any_element()),
-                                ListCell::from(txns_cell.into_any_element()),
                                 ListCell::from(total_cell.into_any_element()),
-                                ListCell::from(dates_cell.into_any_element()),
-                                ListCell::from(rule_cell.into_any_element()),
                                 ListCell::from(picker_cell.into_any_element()),
                                 ListCell::from(categorize_cell.into_any_element()),
                             ]
+                        })
+                        // 006 T2: the row's Edit rule popover — a pencil
+                        // row action in the list's reserved, hover-revealed
+                        // actions column (the Rules page's row-action
+                        // pattern). See [`rule_popover`].
+                        .actions(QUEUE_RULE_ACTION_W, move |this, item, _window, cx| {
+                            let DataItem::Row { id, .. } = item else {
+                                return Vec::new();
+                            };
+                            let merchant = this.groups[*id].merchant.clone();
+                            vec![rule_popover(cx.entity(), *id, merchant).into_any_element()]
                         })
                         .heading_selectors("queue")
                         // 3.21: page-owned handle (see the tree).
@@ -912,4 +881,81 @@ impl Render for QueuePage {
             .child(body)
             .into_any_element()
     }
+}
+
+/// 006 T2: the queue row's Edit rule popover. Its trigger is a pencil
+/// `row_action_button` (hover-revealed in the `DataList`'s reserved
+/// actions column, the Rules page's row-action pattern); the content
+/// holds the row's pattern input and the regex `Switch` — the same
+/// per-row entities and state the old Rule cell used, so the pick, the
+/// Enter-in-input subscription and the no-match refusal are unchanged.
+/// The content *borrows* the input entity (built in `cells` with the
+/// picker, 3.105: no entity creation in a content closure) and writes
+/// the regex flag through the page entity — the content closure has no
+/// `Context<QueuePage>` of its own.
+fn rule_popover(page: Entity<QueuePage>, id: usize, merchant: String) -> Popover {
+    let trigger_merchant = merchant.clone();
+    Popover::new(("queue-rule", id))
+        .anchor(Anchor::TopRight)
+        .trigger(
+            row_action_button(
+                format!("queue-rule-btn-{id}"),
+                IconName::Pencil,
+                "Edit rule",
+            )
+            .debug_selector(move || format!("queue:rule-btn:{trigger_merchant}")),
+        )
+        .content(move |_, _, cx| {
+            let input = page.read(cx).inputs.borrow().get(&merchant).cloned();
+            let is_regex = page
+                .read(cx)
+                .regexes
+                .borrow()
+                .get(&merchant)
+                .copied()
+                .unwrap_or(false);
+            v_flex()
+                .gap_2()
+                // The popover's own width: room for the pattern input
+                // and the Regex switch (ui-conventions *To categorize*).
+                .w(px(260.))
+                .child(
+                    div()
+                        .debug_selector({
+                            let m = merchant.clone();
+                            move || format!("queue:rule-input:{m}")
+                        })
+                        .child(match &input {
+                            Some(input) => Input::new(input)
+                                .aria_label("Rule pattern")
+                                .into_any_element(),
+                            None => div().into_any_element(),
+                        }),
+                )
+                .child(
+                    // The Switch widget carries no selector (see
+                    // `control_slot`), so the probe div holds it.
+                    div()
+                        .debug_selector({
+                            let m = merchant.clone();
+                            move || format!("queue:regex-switch:{m}")
+                        })
+                        .child(
+                            Switch::new(format!("queue-regex-{merchant}"))
+                                .accessibility_label("Regex")
+                                .tooltip("Regex")
+                                .checked(is_regex)
+                                .on_click({
+                                    let page = page.clone();
+                                    let m = merchant.clone();
+                                    move |on: &bool, _window, cx| {
+                                        page.update(cx, |this, cx| {
+                                            this.regexes.borrow_mut().insert(m.clone(), *on);
+                                            cx.notify();
+                                        });
+                                    }
+                                }),
+                        ),
+                )
+        })
 }

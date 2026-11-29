@@ -206,8 +206,22 @@ fn queue_pattern(cx: &mut TestAppContext, shell: &Entity<Shell>, merchant: &str)
     })
 }
 
-/// Click the merchant row's regex switch.
+/// 006 T2: open the merchant row's Edit rule popover — hover the row to
+/// reveal its actions, then click the pencil (the Rules page row-action
+/// pattern: hover-revealed actions need the pointer over the line).
+fn queue_open_rule_popover(cx: &mut TestAppContext, handle: AnyWindowHandle, merchant: &str) {
+    let mut window = VisualTestContext::from_window(handle, cx);
+    let row = bounds(cx, handle, format!("queue:row:{merchant}"));
+    window.simulate_mouse_move(row.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    draw_frame(cx, handle);
+    click(cx, handle, format!("queue:rule-btn:{merchant}"));
+}
+
+/// Click the merchant row's regex switch — 006 T2: it lives in the Edit
+/// rule popover, so that opens first.
 fn queue_toggle_regex(cx: &mut TestAppContext, handle: AnyWindowHandle, merchant: &str) {
+    queue_open_rule_popover(cx, handle, merchant);
     click(cx, handle, format!("queue:regex-switch:{merchant}"));
 }
 
@@ -367,6 +381,9 @@ fn enter_in_the_rule_input_categorizes_the_group(cx: &mut TestAppContext) {
 
     queue_set_pattern(cx, handle, &shell, &merchant, "BEAN");
     queue_pick(cx, handle, &shell, &merchant, child);
+    // 006 T2: the pattern input lives in the Edit rule popover — open it,
+    // or the focus lands on an entity with no painted element.
+    queue_open_rule_popover(cx, handle, &merchant);
     with_window(cx, handle, |window, cx| {
         shell.update(cx, |s, cx| {
             s.queue_view.update(cx, |p, cx| {
@@ -438,6 +455,44 @@ fn a_pattern_matching_nothing_is_refused_and_keeps_the_row(cx: &mut TestAppConte
         "NOTTHISTORE",
         "the input keeps its text"
     );
+}
+
+/// 006 T2: the row's pattern input and regex switch live in an Edit rule
+/// popover — the pencil opens it, the pattern typed there is what
+/// Categorize writes, and the toast names the rule.
+#[gpui::test]
+fn the_queue_rule_popover_sets_the_pattern(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| {
+        create_account(conn, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+    });
+    import_and_top_merchant(cx, handle, &shell);
+    add_parent(cx, handle, &shell, "Shopping");
+    add_child(cx, handle, &shell, "Online");
+    let child = cx.update(|cx| find_child(&shell, cx, "Online").unwrap());
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::ToCategorize, cx)));
+    wait_until(cx, "queue applied", |cx| {
+        !shell.read(cx).queue_view.read(cx).groups.is_empty()
+    });
+    let (merchant, _) = cx.update(|cx| top_group(&shell, cx));
+
+    // The pencil opens the row's popover, and its content holds the
+    // row's pattern input and the regex switch.
+    queue_open_rule_popover(cx, handle, &merchant);
+    draw_frame(cx, handle);
+    assert!(
+        paints(cx, handle, format!("queue:rule-input:{merchant}")),
+        "the open popover paints the row's pattern input"
+    );
+    assert!(
+        paints(cx, handle, format!("queue:regex-switch:{merchant}")),
+        "the open popover paints the regex switch"
+    );
+    queue_set_pattern(cx, handle, &shell, &merchant, "BEAN");
+    queue_pick(cx, handle, &shell, &merchant, child);
+    queue_categorize(cx, handle, &shell, merchant.clone());
+    wait_until(cx, "the toast names the popover's rule", |cx| {
+        last_toast(&shell, cx) == Some((format!("Categorized {merchant} · rule: BEAN"), false))
+    });
 }
 
 /// 3.19: synthetic queue data — `groups` merchant groups of two uncategorized
@@ -1108,16 +1163,28 @@ fn the_queue_page_labels_its_columns(cx: &mut TestAppContext) {
     // heading selectors are `queue:heading:<column>`.
     for sel in [
         "queue:heading:Merchant",
-        "queue:heading:Transactions",
         "queue:heading:Total",
-        "queue:heading:Dates",
-        "queue:heading:Rule",
         "queue:heading:Category",
-        "queue:heading:Categorize",
     ] {
         assert!(
             window.debug_bounds(sel).is_some(),
             "the queue paints the column heading {sel:?}"
+        );
+    }
+    // 006 T1: Transactions and Dates are gone — the count rides in the
+    // Merchant cell and the dates live in its tooltip — and the 32 px
+    // Categorize column is an untitled icon column. 006 T2: the Rule
+    // column is gone too — the row's rule now opens from its Edit rule
+    // row action.
+    for sel in [
+        "queue:heading:Transactions",
+        "queue:heading:Dates",
+        "queue:heading:Categorize",
+        "queue:heading:Rule",
+    ] {
+        assert!(
+            window.debug_bounds(sel).is_none(),
+            "the queue no longer paints the column heading {sel:?}"
         );
     }
 }
@@ -1143,11 +1210,7 @@ fn the_queue_category_heading_sits_over_the_picker_column(cx: &mut TestAppContex
     draw_frame(cx, handle);
     for (label, sel) in [
         ("Merchant", format!("queue:merchant-col:{merchant}")),
-        ("Transactions", format!("queue:txns-col:{merchant}")),
         ("Total", format!("queue:total-col:{merchant}")),
-        ("Dates", format!("queue:dates-col:{merchant}")),
-        // 3.95: the Rule column, input and switch together.
-        ("Rule", format!("queue:rule-col:{merchant}")),
         ("Category", format!("queue:picker-col:{merchant}")),
     ] {
         let heading = bounds(cx, handle, format!("queue:heading:{label}"));
@@ -1171,31 +1234,12 @@ fn the_queue_category_heading_sits_over_the_picker_column(cx: &mut TestAppContex
         heading.size.width,
         picker.size.width
     );
-    // 3.95: the Rule heading spans the rule column too, and the row's
-    // pattern input and regex switch sit inside that column, not spilling
-    // into the picker's.
-    let heading = window
-        .debug_bounds("queue:heading:Rule")
-        .expect("the queue paints a Rule heading");
-    let column = bounds(cx, handle, format!("queue:rule-col:{merchant}"));
+    // 006 T2: the Rule column is gone — its pattern input and regex
+    // switch live in the Edit rule popover now.
     assert!(
-        (heading.size.width - column.size.width).abs() < px(1.),
-        "the Rule heading is as wide as the rule column: \
-         heading w {}, column w {}",
-        heading.size.width,
-        column.size.width,
+        !paints(cx, handle, format!("queue:rule-col:{merchant}")),
+        "the row paints no Rule cell"
     );
-    for (what, sel) in [
-        ("pattern input", format!("queue:rule-input:{merchant}")),
-        ("regex switch", format!("queue:regex-slot:{merchant}")),
-    ] {
-        let b = bounds(cx, handle, sel);
-        assert!(
-            b.origin.x >= column.origin.x - px(1.)
-                && b.origin.x + b.size.width <= column.origin.x + column.size.width + px(1.),
-            "the row's {what} sits inside the Rule column: {b:?} in {column:?}",
-        );
-    }
     assert!(
         heading.origin.y < picker.origin.y,
         "the heading is above the rows: heading y {}, picker y {}",
@@ -1243,7 +1287,8 @@ fn seed_queue_fit(conn: &financi_db::rusqlite::Connection) {
 /// 3.22: at the 1200 × 720 minimum window every queue row keeps its category
 /// picker and Categorize button fully inside the page; a 120-character
 /// merchant name truncates with its full text in a hover tooltip, and the
-/// Transactions cell shows just the number.
+/// Merchant cell's count (006 T1: the old Transactions column, folded in)
+/// is still the bare number.
 #[gpui::test]
 fn the_queue_fits_the_minimum_window(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, seed_queue_fit);
@@ -1263,8 +1308,8 @@ fn the_queue_fits_the_minimum_window(cx: &mut TestAppContext) {
     let page_right = px(1200. - PAGE_PAD);
     for m in QUEUE_FIT_MERCHANTS {
         for (what, sel) in [
-            // 3.95: the row's rule controls ride along in the row too.
-            ("regex switch", format!("queue:regex-slot:{m}")),
+            // 006 T2: the rule controls left the row for the Edit rule
+            // popover, so the row's tail is the picker and the button.
             ("category picker", format!("queue:picker-col:{m}")),
             ("Categorize button", format!("queue:categorize-col:{m}")),
         ] {
@@ -1289,10 +1334,11 @@ fn the_queue_fits_the_minimum_window(cx: &mut TestAppContext) {
         cell.size.width,
     );
 
-    // The Transactions cell shows the bare number, not "N transactions".
+    // The Merchant cell's count is the bare number, not "N transactions"
+    // (006 T1: the selector rides on the count behind the name).
     assert!(
         paints(cx, handle, format!("queue:txns-text:{long}:1")),
-        "the Transactions cell shows the bare count"
+        "the Merchant cell shows the bare count"
     );
     assert!(
         !paints(cx, handle, format!("queue:txns-text:{long}:1 transactions")),
@@ -1316,6 +1362,68 @@ fn the_queue_fits_the_minimum_window(cx: &mut TestAppContext) {
     assert!(
         paints(cx, handle, format!("queue:merchant-tooltip:{long}")),
         "hovering the truncated merchant name shows a tooltip with the full name",
+    );
+}
+
+/// 006 T1: the Merchant tooltip carries the full merchant name (line 1)
+/// and, muted on line 2, the transaction count and the date range through
+/// `flow::date_range` — what the removed Transactions and Dates columns
+/// showed. The detail line's debug selector records its text (the sidebar
+/// path-tooltip pattern), so the test pins the exact line.
+#[gpui::test]
+fn the_queue_merchant_tooltip_shows_count_and_dates(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| seed_queue_thousands(conn, 3));
+    wait_until(cx, "3 queue groups", |cx| queue_len(&shell, cx) == 3);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::ToCategorize, cx)));
+    cx.run_until_parked();
+    draw_frame(cx, handle);
+    let merchant = "QUEUE MERCHANT 0000".to_string();
+    // The seeded group is two transactions both dated 2026-11-01; the
+    // expected line is read from the page's own group, not hard-coded.
+    let detail = cx.update(|cx| {
+        let g = shell
+            .read(cx)
+            .queue_view
+            .read(cx)
+            .groups
+            .iter()
+            .find(|g| g.merchant == merchant)
+            .expect("the seeded group");
+        format!(
+            "{} transactions · {}",
+            crate::flow::count(g.count),
+            crate::flow::date_range(&g.first_date, &g.last_date)
+        )
+    });
+    assert_eq!(
+        detail, "2 transactions · Nov 1, 2026",
+        "the expected tooltip detail line"
+    );
+    // Hover the merchant cell; the tooltip appears after a 500 ms hover.
+    let mut window = VisualTestContext::from_window(handle, cx);
+    let cell = bounds(cx, handle, format!("queue:merchant-col:{merchant}"));
+    window.simulate_mouse_move(
+        point(
+            cell.origin.x + cell.size.width / 2.,
+            cell.origin.y + cell.size.height / 2.,
+        ),
+        None,
+        Modifiers::default(),
+    );
+    cx.executor().advance_clock(Duration::from_millis(600));
+    cx.run_until_parked();
+    draw_frame(cx, handle);
+    assert!(
+        paints(cx, handle, format!("queue:merchant-tooltip:{merchant}")),
+        "hovering the merchant shows its tooltip",
+    );
+    assert!(
+        paints(
+            cx,
+            handle,
+            format!("queue:merchant-tooltip-detail:{merchant}:{detail}")
+        ),
+        "the tooltip carries the count and date range line {detail:?}",
     );
 }
 
