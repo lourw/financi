@@ -31,15 +31,30 @@ impl RulesPage {
         cx.notify();
     }
 
+    /// 7: apply the "Test a description" text the debounce timer (or
+    /// Enter) just settled on. Only a real change rebuilds the list and
+    /// rewinds it (same rules as [`RulesPage::apply_rules_query`]).
+    pub(super) fn apply_rules_test_query(&mut self, value: &str, cx: &mut Context<Self>) {
+        let query = value.trim().to_ascii_lowercase();
+        if query == self.rules_test_query {
+            return;
+        }
+        self.rules_test_query = query;
+        self.rules_scroll.set_offset(Point::default());
+        cx.notify();
+    }
+
     /// The Rules page list's entries after the page filters (D5). Normal
     /// mode groups the rules by target subcategory (groups in label order,
     /// rows within a group sorted by the heading sort — Pattern by
     /// default, Uses or Total when one is picked — 3.58), with a group
-    /// header row per group. "Test a description" mode shows a flat list
-    /// of the rules matching the text, in the order [`winning_rule`] tries
-    /// them (substring before regex, longest pattern first, lowest id), so
-    /// the winner is the first row. The second return value is each
-    /// group's summed Uses and Total (3.58), keyed by group id.
+    /// header row per group. A non-empty tester query (7: the dedicated
+    /// "Test a description" input) shows a flat list of the rules matching
+    /// the description, in the order [`winning_rule`] tries them
+    /// (substring before regex, longest pattern first, lowest id), so the
+    /// winner is the first row; Search then narrows that list further.
+    /// The second return value is each group's summed Uses and Total
+    /// (3.58), keyed by group id.
     fn rules_page_items(&self, cx: &App) -> (Vec<RulesItem>, HashMap<i64, (usize, i64)>) {
         let query = self.rules_query.clone();
         let query = (!query.is_empty()).then_some(query);
@@ -51,7 +66,7 @@ impl RulesPage {
             .selected_index(cx)
             .map(|ix| ix.row)
             .unwrap_or(0);
-        let test = self.rules_test_mode;
+        let test = !self.rules_test_query.is_empty();
         // 3.85: the Catalog's derived maps, fetched once per list build.
         let rule_labels = self.catalog.read(cx).rule_labels();
         let rule_patterns = self.catalog.read(cx).rule_patterns();
@@ -66,16 +81,20 @@ impl RulesPage {
             .filter(|r| {
                 !self.rules_unused_only || self.rule_uses.get(&r.id).copied().unwrap_or(0) == 0
             })
+            // 7: in test mode only rules whose compiled pattern matches
+            // the tester description stay (the Catalog's compiled
+            // patterns, `pattern_matches` semantics unchanged)...
             .filter(|r| {
-                if test {
-                    // The search box is the description: only rules that
-                    // match it stay (3.85: the Catalog's compiled
-                    // patterns, `pattern_matches` semantics unchanged).
-                    query
-                        .as_deref()
-                        .is_some_and(|q| rule_patterns.get(&r.id).is_some_and(|p| p.is_match(q)))
-                } else if let Some(q) = &query {
-                    // Pattern and target category name, case-insensitive.
+                !test
+                    || rule_patterns
+                        .get(&r.id)
+                        .is_some_and(|p| p.is_match(&self.rules_test_query))
+            })
+            .filter(|r| {
+                // ...and Search keeps its pattern/category-name meaning
+                // (3.58), narrowing the tester's list when both have
+                // text.
+                if let Some(q) = &query {
                     r.pattern.to_ascii_lowercase().contains(q)
                         || Self::rule_target_label(&rule_labels, r)
                             .to_ascii_lowercase()
@@ -185,7 +204,7 @@ impl RulesPage {
         let fp = (
             self.rules_query.clone(),
             type_ix,
-            self.rules_test_mode,
+            self.rules_test_query.clone(),
             self.rules_unused_only,
             self.rules_sort,
             collapsed,
@@ -292,7 +311,13 @@ impl RulesPage {
             cx.emit(PageEvent::Go(crate::ui::Page::Rules));
             return;
         };
-        self.rules_test_mode = false;
+        // 7: the tester would hide the revealed rule behind its matches;
+        // clear it (`set_value` does not emit, so the applied query is
+        // reset here too).
+        self.rules_tester_task = None;
+        self.rules_test_query.clear();
+        self.rules_tester
+            .update(cx, |i, cx| i.set_value(String::new(), window, cx));
         self.rules_unused_only = false;
         self.collapsed_rule_groups.remove(&rule.category_id);
         self.rules_type_select.update(cx, |s, cx| {

@@ -1653,6 +1653,30 @@ fn set_rules_search(
     cx.run_until_parked();
 }
 
+/// 7: type into the Rules page "Test a description" box (the same
+/// `set_value` + Change a user's keystrokes end up as, and the same
+/// debounce wait as [`set_rules_search`]).
+fn set_rules_tester(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<Shell>,
+    value: &str,
+) {
+    let value = value.to_string();
+    with_window(cx, handle, |window, cx| {
+        shell.update(cx, |s, cx| {
+            s.rules_page.update(cx, |p, cx| {
+                p.rules_tester.update(cx, |i, cx| {
+                    i.set_value(value.clone(), window, cx);
+                    cx.emit(InputEvent::Change);
+                })
+            });
+        });
+    });
+    cx.executor().advance_clock(Duration::from_millis(160));
+    cx.run_until_parked();
+}
+
 /// 3.28: the list groups rules by their subcategory with a header row per
 /// group ("Food › Coffee · 3 rules"), groups in label order, and rows
 /// within a group by Pattern (the default).
@@ -1951,19 +1975,14 @@ fn rules_page_search_debounces_and_enter_applies_at_once(cx: &mut TestAppContext
     }
 }
 
-/// 3.28: "Test a description" shows only the rules matching the text, in
-/// the order the categoriser tries them, and marks the rule that would
-/// actually win — the same one `winning_rule` picks.
+/// 3.28 (7: via the tester input): "Test a description" shows only the
+/// rules matching the text, in the order the categoriser tries them, and
+/// marks the rule that would actually win — the same one `winning_rule`
+/// picks.
 #[gpui::test]
 fn rules_page_test_mode_marks_the_winner_first(cx: &mut TestAppContext) {
     let (handle, shell, _coffee, _snacks, _games, rules) = open_rules_page(cx);
-    with_window(cx, handle, |_, cx| {
-        shell.update(cx, |s, cx| {
-            s.rules_page.update(cx, |p, _cx| p.rules_test_mode = true);
-            cx.notify();
-        });
-    });
-    set_rules_search(cx, handle, &shell, "COFFEE SHOP A");
+    set_rules_tester(cx, handle, &shell, "COFFEE SHOP A");
     draw_frame(cx, handle);
 
     // Both substring rules match the description; the unused ones don't.
@@ -1987,17 +2006,140 @@ fn rules_page_test_mode_marks_the_winner_first(cx: &mut TestAppContext) {
         "the winner is the first row"
     );
 
-    // Leaving test mode restores the grouped list.
-    set_rules_search(cx, handle, &shell, "");
-    with_window(cx, handle, |_, cx| {
-        shell.update(cx, |s, cx| {
-            s.rules_page.update(cx, |p, _cx| p.rules_test_mode = false);
-            cx.notify();
-        });
-    });
+    // Clearing the tester restores the grouped list.
+    set_rules_tester(cx, handle, &shell, "");
     draw_frame(cx, handle);
     assert!(!paints(cx, handle, format!("rules:wins-{}", rules[1])));
     assert!(paints(cx, handle, format!("rules:row-{}", rules[2])));
+}
+
+/// 7: the tester and Search are independent — the tester's flat matcher-
+/// order list is further filtered by the Search box's pattern/category-
+/// name text when both have one.
+#[gpui::test]
+fn rules_tester_and_search_combine(cx: &mut TestAppContext) {
+    let (handle, shell, _coffee, _snacks, _games, rules) = open_rules_page(cx);
+    set_rules_tester(cx, handle, &shell, "COFFEE SHOP A");
+    draw_frame(cx, handle);
+    // Both substring rules match the description.
+    assert!(paints(cx, handle, format!("rules:row-{}", rules[0])));
+    assert!(paints(cx, handle, format!("rules:row-{}", rules[1])));
+
+    // Search "shop" matches only r2's pattern, so r1 drops out of the
+    // tester's list while r2 stays.
+    set_rules_search(cx, handle, &shell, "shop");
+    draw_frame(cx, handle);
+    assert!(
+        !paints(cx, handle, format!("rules:row-{}", rules[0])),
+        "r1's pattern and category do not contain the search text"
+    );
+    assert!(paints(cx, handle, format!("rules:row-{}", rules[1])));
+}
+
+/// 7 (AC3): clearing the "Test a description" box returns the grouped
+/// list — while the box has text the list is the tester's flat matcher-
+/// order view with no group headers; clearing it brings the headers and
+/// the hidden rules back.
+#[gpui::test]
+fn clearing_the_tester_returns_the_grouped_list(cx: &mut TestAppContext) {
+    let (handle, shell, coffee, snacks, games, rules) = open_rules_page(cx);
+    draw_frame(cx, handle);
+    for id in [coffee, snacks, games] {
+        assert!(
+            paints(cx, handle, format!("rules:group:{id}")),
+            "the landing list is grouped under {id}"
+        );
+    }
+
+    // The tester's flat view: no group headers, only the matching rules.
+    set_rules_tester(cx, handle, &shell, "COFFEE SHOP A");
+    draw_frame(cx, handle);
+    for id in [coffee, snacks, games] {
+        assert!(
+            !paints(cx, handle, format!("rules:group:{id}")),
+            "the tester's list paints no header for {id}"
+        );
+    }
+    for id in &rules[2..] {
+        assert!(
+            !paints(cx, handle, format!("rules:row-{id}")),
+            "r{id} does not match the description"
+        );
+    }
+
+    // Clearing the box is the grouped list again: headers and every rule.
+    set_rules_tester(cx, handle, &shell, "");
+    draw_frame(cx, handle);
+    for id in [coffee, snacks, games] {
+        assert!(
+            paints(cx, handle, format!("rules:group:{id}")),
+            "the header for {id} paints again"
+        );
+    }
+    for id in rules {
+        assert!(
+            paints(cx, handle, format!("rules:row-{id}")),
+            "r{id} is back in the list"
+        );
+    }
+}
+
+/// 7 (AC5): *Show rule* clears the tester as it clears the other filters —
+/// the revealed rule would otherwise stay hidden behind the tester's
+/// matches.
+#[gpui::test]
+fn show_rule_clears_the_tester(cx: &mut TestAppContext) {
+    let (handle, shell, _coffee, _snacks, _games, rules) = open_rules_page(cx);
+    let r3 = rules[2];
+    // The tester hides r3 ("GAME"): only the two COFFEE rules match.
+    set_rules_tester(cx, handle, &shell, "COFFEE SHOP A");
+    draw_frame(cx, handle);
+    assert!(
+        !paints(cx, handle, format!("rules:row-{r3}")),
+        "r3 does not match the tested description"
+    );
+
+    // *Show rule* on r3: the tester input and its applied query are both
+    // cleared, so the rule paints (highlighted) under the pattern search.
+    with_window(cx, handle, |window, cx| {
+        shell.update(cx, |s, cx| {
+            s.rules_page.update(cx, |p, cx| p.show_rule(r3, window, cx))
+        });
+    });
+    cx.run_until_parked();
+    draw_frame(cx, handle);
+    assert_eq!(
+        with_window(cx, handle, |_, cx| {
+            shell
+                .read(cx)
+                .rules_page
+                .read(cx)
+                .rules_tester
+                .read(cx)
+                .value()
+                .to_string()
+        }),
+        "",
+        "*Show rule* cleared the tester input"
+    );
+    assert!(
+        paints(cx, handle, format!("rules:row-{r3}:active")),
+        "the revealed rule paints — its own tester text no longer hides it"
+    );
+    assert_eq!(
+        with_window(cx, handle, |_, cx| {
+            shell
+                .read(cx)
+                .rules_page
+                .read(cx)
+                .rules_search
+                .read(cx)
+                .value()
+                .to_string()
+        }),
+        "GAME",
+        "the search box takes the revealed rule's pattern"
+    );
 }
 
 /// 3.28: the Unused checkbox keeps only the rules deciding zero

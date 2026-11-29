@@ -468,14 +468,15 @@ rule's transactions show under the list (see **Rules**, 3.52).
 
 **Rules.** `PageHeader` ("N rules · M unused", **New rule** opening the
 add-rule row in place). `FilterRow`: Search ("Search rules or
-categories", focused on open; matches pattern and category names), a Type
-select, Options (Test a description, Unused only). A `Panel` with a
-grouped `DataList` (group per category › subcategory, collapsible, with
-summed Uses and Total): checkbox, Pattern (mono), Type (`TypeTag`), Uses,
-Total, actions (Edit, Delete); sortable by Pattern, Uses, Total. Test a
-description turns Search into a pasted bank description and lists only the
-matching rules in matcher order, the winner first and marked "wins".
-Checked rows replace the heading row with a Move bar ("N selected", a
+categories", focused on open; matches pattern and category names), a
+**Test a description** input (flask icon; lists only the rules matching
+the pasted bank description, in matcher order, the winner first and
+marked "wins"; combines with Search, Type and Unused only), a Type
+select, Options (Unused only). A `Panel` with a grouped `DataList`
+(group per category › subcategory, collapsible, with summed Uses and
+Total): checkbox, Pattern (mono), Type (`TypeTag`), Uses, Total, actions
+(Edit, Delete); sortable by Pattern, Uses, Total. Checked rows replace
+the heading row with a Move bar ("N selected", a
 subcategory picker, Move, Clear). Show rule lands here: filters cleared,
 Search set to the pattern, the row scrolled into view in `list_active`
 until the user searches or leaves. Clicking a rule row focuses it (3.52;

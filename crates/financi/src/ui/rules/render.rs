@@ -55,13 +55,14 @@ impl Render for RulesPage {
         );
         // The "wins" marker follows [`winning_rule`] exactly, so the page
         // marks the rule the categoriser would actually apply (D5). 3.58:
-        // the list filters on the debounced query, so the marker moves
-        // with the list, not mid-keystroke.
-        let winner = if self.rules_test_mode && !self.rules_query.is_empty() {
+        // the list filters on the debounced queries, so the marker moves
+        // with the list, not mid-keystroke. 7: the description is the
+        // tester's own query — marked whenever it has text.
+        let winner = if !self.rules_test_query.is_empty() {
             self.catalog
                 .read(cx)
                 .compiled_rules()
-                .winning(&self.rules_query)
+                .winning(&self.rules_test_query)
         } else {
             None
         };
@@ -449,7 +450,7 @@ impl Render for RulesPage {
                         .text_sm()
                         .text_color(muted)
                         .debug_selector(|| "rules:empty".into())
-                        .child(if self.rules_test_mode {
+                        .child(if !self.rules_test_query.is_empty() {
                             "No rules match this description"
                         } else {
                             "No rules match"
@@ -515,17 +516,18 @@ impl Render for RulesPage {
         } else {
             new_rule.primary()
         };
-        // 3.58: the Options popover holds the two toggles that used to
-        // sit in the filter row; its trigger counts how many are on
+        // 3.58: the Options popover held the two toggles that used to sit
+        // in the filter row; 7: "Test a description" became its own input,
+        // so only "Unused only" is left and the trigger counts just that
         // ("Options · N", like the dashboard's 3.35).
-        let on = (self.rules_test_mode as usize) + (self.rules_unused_only as usize);
+        let on = self.rules_unused_only as usize;
         let options_label: SharedString = if on > 0 {
             format!("Options · {on}").into()
         } else {
             "Options".into()
         };
         let entity = cx.entity();
-        let (test_on, unused_on) = (self.rules_test_mode, self.rules_unused_only);
+        let unused_on = self.rules_unused_only;
         let options = Popover::new("rules-options")
             .anchor(Anchor::TopRight)
             .trigger(
@@ -535,35 +537,20 @@ impl Render for RulesPage {
                     .debug_selector(move || format!("rules:options-btn:{options_label}")),
             )
             .content(move |_, _, _| {
-                let (s1, s2) = (entity.clone(), entity.clone());
-                v_flex()
-                    .gap_2()
-                    .child(
-                        Switch::new("rules-test-mode")
-                            .label("Test a description")
-                            .checked(test_on)
-                            .on_click(move |on: &bool, _, cx| {
-                                let on = *on;
-                                s1.update(cx, |this, cx| {
-                                    this.rules_test_mode = on;
-                                    this.rules_scroll.set_offset(Point::default());
-                                    cx.notify();
-                                });
-                            }),
-                    )
-                    .child(
-                        checkbox("rules-unused-only")
-                            .label("Unused only")
-                            .checked(unused_on)
-                            .on_click(move |on: &bool, _, cx| {
-                                let on = *on;
-                                s2.update(cx, |this, cx| {
-                                    this.rules_unused_only = on;
-                                    this.rules_scroll.set_offset(Point::default());
-                                    cx.notify();
-                                });
-                            }),
-                    )
+                let s1 = entity.clone();
+                v_flex().gap_2().child(
+                    checkbox("rules-unused-only")
+                        .label("Unused only")
+                        .checked(unused_on)
+                        .on_click(move |on: &bool, _, cx| {
+                            let on = *on;
+                            s1.update(cx, |this, cx| {
+                                this.rules_unused_only = on;
+                                this.rules_scroll.set_offset(Point::default());
+                                cx.notify();
+                            });
+                        }),
+                )
             });
 
         v_flex()
@@ -690,8 +677,9 @@ impl Render for RulesPage {
                 )
             })
             // 3.58: `filter_row` (ui-conventions *Filtering*): Search
-            // flexes with a leading icon; the Type picker and the Options
-            // popover take the rest.
+            // flexes with a leading icon; 7: the "Test a description"
+            // input flexes the same way between Search and the Type
+            // picker, which and the Options popover take the rest.
             .child(
                 filter_row()
                     .debug_selector(|| "rules:filter-row".into())
@@ -704,6 +692,15 @@ impl Render for RulesPage {
                                 Input::new(&self.rules_search)
                                     .prefix(Icon::new(IconName::Search).small().text_color(muted)),
                             ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .debug_selector(|| "rules:tester".into())
+                            .child(Input::new(&self.rules_tester).prefix(
+                                Icon::new(IconName::FlaskConical).small().text_color(muted),
+                            )),
                     )
                     .child(
                         div()

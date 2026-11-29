@@ -83,13 +83,14 @@ const PREVIEW_EMPTY: &str = "No transactions match";
 /// rule row. Group headers are items too, so collapsing a group just drops
 /// its rows and the list stays virtualized over everything (D5).
 /// 3.85: fingerprint of every input of the grouped list — the applied
-/// (debounced) search text, Type picker row, test mode, Unused, the sort
-/// column and direction (3.58), the sorted collapsed group ids, and the
-/// catalog generation bumped by `apply`.
+/// (debounced) search text, Type picker row, the applied (debounced)
+/// tester text (7: a non-empty one switches the list to flat matches),
+/// Unused, the sort column and direction (3.58), the sorted collapsed
+/// group ids, and the catalog generation bumped by `apply`.
 type ItemsFingerprint = (
     String,
     usize,
-    bool,
+    String,
     bool,
     Option<(&'static str, SortState)>,
     Vec<i64>,
@@ -148,11 +149,14 @@ pub(super) struct RulesPage {
     // -- Page state (3.74).
     /// 3.28: the Rules page search box; live filter over the list (pattern
     /// and target category name, case-insensitive), focused when the page
-    /// opens (D5). In "Test a description" mode it takes the description.
+    /// opens (D5). 7: it keeps that meaning at all times — the tester
+    /// input took over the description, and Search only narrows its list.
     pub(super) rules_search: Entity<InputState>,
-    /// 3.28: the "Test a description" switch (D5): the list shows only the
-    /// rules matching the text in the search box, winner first.
-    pub(super) rules_test_mode: bool,
+    /// 7: the "Test a description" input (D5), replacing the old test-mode
+    /// switch: while its applied text ([`RulesPage::rules_test_query`]) is
+    /// non-empty the list shows only the rules whose pattern matches it,
+    /// winner first.
+    pub(super) rules_tester: Entity<InputState>,
     /// 3.28: Type picker over the list (row 0 = All, 1 = Substring, 2 = Regex;
     /// nothing selected reads as All).
     pub(super) rules_type_select: Entity<SelectState<Names>>,
@@ -205,6 +209,13 @@ pub(super) struct RulesPage {
     rules_query: String,
     /// 3.58: the pending search-debounce timer (see [`RulesPage::rules_query`]).
     rules_search_task: Option<Task<()>>,
+    /// 7: the tester text the list filters by — applied 150 ms after
+    /// typing stops in the "Test a description" box (or on Enter), same
+    /// debounce as [`RulesPage::rules_query`].
+    rules_test_query: String,
+    /// 7: the pending tester-debounce timer (see
+    /// [`RulesPage::rules_test_query`]).
+    rules_tester_task: Option<Task<()>>,
     /// 3.85: the grouped, filtered list, cached between renders. Every
     /// input is fingerprinted (the search text and Type picker read
     /// cheaply; the bools and the collapsed set clone cheaply; the
@@ -459,6 +470,38 @@ impl RulesPage {
                 }
             },
         );
+        // 7: the "Test a description" input (D5) — its own debounced
+        // query, same 150 ms / Enter-now pattern as the search box.
+        let rules_tester =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Test a description"));
+        let rules_tester_sub = cx.subscribe_in(
+            &rules_tester,
+            window,
+            |this, input, ev: &InputEvent, window, cx| {
+                match ev {
+                    InputEvent::Change => {
+                        let value = input.read(cx).value().to_string();
+                        this.rules_tester_task =
+                            Some(cx.spawn_in(window, async move |this, cx| {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_millis(150))
+                                    .await;
+                                let _ = this.update_in(cx, move |this, _window, cx| {
+                                    this.rules_tester_task = None;
+                                    this.apply_rules_test_query(&value, cx);
+                                });
+                            }));
+                    }
+                    InputEvent::PressEnter { .. } => {
+                        // Enter means "now": cancel the pending debounce.
+                        this.rules_tester_task = None;
+                        let value = input.read(cx).value().to_string();
+                        this.apply_rules_test_query(&value, cx);
+                    }
+                    _ => {}
+                }
+            },
+        );
         // 3.28: the Type and Move pickers. The Type picker filters the list
         // (nothing selected reads as All types); the Move picker holds the
         // child categories, refreshed by `sync_category_choices`.
@@ -526,7 +569,7 @@ impl RulesPage {
             focus_pending: false,
             _catalog,
             rules_search,
-            rules_test_mode: false,
+            rules_tester,
             rules_type_select,
             rules_unused_only: false,
             collapsed_rule_groups: HashSet::default(),
@@ -544,6 +587,8 @@ impl RulesPage {
             matches_scroll: VirtualListScrollHandle::new(),
             rules_query: String::new(),
             rules_search_task: None,
+            rules_test_query: String::new(),
+            rules_tester_task: None,
             rules_items_cache: None,
             rules_items_fp: None,
             rules_group_sums: Rc::new(HashMap::new()),
@@ -577,7 +622,13 @@ impl RulesPage {
             pending_rule_action: None,
             rule_edit_pattern,
             rule_edit_regex: false,
-            _subs: vec![rules_search_sub, rules_type_sub, preview_sub, rule_edit_sub],
+            _subs: vec![
+                rules_search_sub,
+                rules_tester_sub,
+                rules_type_sub,
+                preview_sub,
+                rule_edit_sub,
+            ],
         }
     }
 }
