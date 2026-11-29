@@ -363,7 +363,10 @@ total sits in the hole, `text_lg` semibold amount over `text_xs` muted
 "Expense", the drilled parent's name and total while drilled; inner
 radius 60 % of the outer, the largest 8 categories plus a muted "Other"
 slice whose tooltip lists its members and whose click does nothing,
-categories netting ≤ 0 get no slice; full names in legend and tooltips).
+categories netting ≤ 0 get no slice; full names in legend and tooltips;
+since 016 the slices are click targets like their chips — a click on a
+slice runs that chip's action, the cursor is a pointer over the ring and
+the hole and the area outside it stay inert).
 The legend is a wrapping chip row (10 px swatch + name `text_xs`
 ellipsized at 120 px, click drills, tooltip `amount · share`,
 `list_active` selected, "← All categories" first while drilled, muted
@@ -515,7 +518,7 @@ Confirmed with the user. Don't reopen without asking.
 
 | # | Date | Question | Decision |
 |---|---|---|---|
-| D1 | 2026-11-07 | Category chart | gpui-kit `BarChart` with a clickable legend, beside the summary; bars aren't drawn into the legend. 3.36 moved the legend under the chart as a wrapping chip row (≤ 2 lines, "+N more" overflow), and 3.45 puts chart and summary on their own rows. 3.99 redrew it as a donut (`PieChart`) with the range total in the hole and the top 8 plus "Other"; the legend stays the click target and the panel picks side-by-side or stacked from its measured size. |
+| D1 | 2026-11-07 | Category chart | gpui-kit `BarChart` with a clickable legend, beside the summary; bars aren't drawn into the legend. 3.36 moved the legend under the chart as a wrapping chip row (≤ 2 lines, "+N more" overflow), and 3.45 puts chart and summary on their own rows. 3.99 redrew it as a donut (`PieChart`) with the range total in the hole and the top 8 plus "Other"; the panel picks side-by-side or stacked from its measured size. 016 made the slices click targets like their legend chips: the plot box hit-tests a click to the slice under the cursor and runs that chip's action, so clicking Food's slice drills into Food exactly as its chip does ("Other" stays inert). |
 | D2 | 2026-11-07 | Category label in tables | `Category › Subcategory`, the category muted. |
 | D3 | 2026-11-07 | Money going out | Plain `foreground`; only money in is colored. |
 | D4 | 2026-11-07 | Undo last import | Imports page (header and newest row) and File → Undo last import. |

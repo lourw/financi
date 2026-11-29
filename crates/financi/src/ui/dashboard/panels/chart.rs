@@ -7,8 +7,9 @@
 //! 3.99 replaced the `BarChart` with gpui-kit's `PieChart`: a donut of
 //! the range's spend per category (largest first, clockwise from 12
 //! o'clock, the total in the hole), sized and placed from the measured
-//! content bounds. `PieChart` takes no clicks, so the legend chips stay
-//! the only click target, exactly as the bars were.
+//! content bounds. `PieChart` itself takes no clicks, so since 016 the
+//! plot box hit-tests them itself ([`slice_at`]) and answers with the
+//! clicked slice's legend chip — slices and chips are both click targets.
 
 use super::*;
 use crate::ui::widgets::*;
@@ -186,9 +187,13 @@ const DONUT_INNER_FRACTION: f32 = 0.6;
 /// One slice of the donut: a category (or the merged `Other`), already
 /// carrying the palette colour — dimmed when another category is
 /// selected — and the amount and share for the tooltips. `Other` is
-/// marked by [`PieSlice::is_other`].
+/// marked by [`PieSlice::is_other`]. `id` is what a click on the slice
+/// answers with (016) — the category's id, `None` for `Uncategorized`
+/// exactly as [`DashboardState::legend_rows`] gives its row, and `None`
+/// for `Other`, which is never a click target.
 #[derive(Clone, Debug)]
 pub(in crate::ui) struct PieSlice {
+    pub(in crate::ui) id: Option<i64>,
     pub(in crate::ui) is_other: bool,
     pub(in crate::ui) name: SharedString,
     pub(in crate::ui) cents: i64,
@@ -215,6 +220,7 @@ pub(in crate::ui) fn merge_top_slices(rows: &[PieSlice], muted: Hsla) -> Vec<Pie
     let mut slices = rows[..PIE_TOP_N].to_vec();
     let rest = &rows[PIE_TOP_N..];
     slices.push(PieSlice {
+        id: None,
         is_other: true,
         name: OTHER_NAME.into(),
         cents: rest.iter().map(|s| s.cents).sum(),
@@ -222,6 +228,49 @@ pub(in crate::ui) fn merge_top_slices(rows: &[PieSlice], muted: Hsla) -> Vec<Pie
         color: muted,
     });
     slices
+}
+
+/// Which slice of the donut is under `local` (016): the point is measured
+/// from the top-left of the `side` px box the donut is drawn in, and hits
+/// when its radius lies between `inner` and `outer` and its angle falls
+/// inside one slice's sweep. The angles follow `PieChart`'s own layout —
+/// 0 at 12 o'clock, positive clockwise, the positive amounts laid end to
+/// end over the full turn (`gpui-base`'s `Pie`/`Arc` convention) — so the
+/// answer is the slice the cursor is on. `None` in the hole, outside the
+/// ring, or past the slices' end, where no amount was drawn.
+pub(in crate::ui) fn slice_at(
+    local: Point<f32>,
+    side: f32,
+    inner: f32,
+    outer: f32,
+    slices: &[PieSlice],
+) -> Option<usize> {
+    let (dx, dy) = (local.x - side / 2., local.y - side / 2.);
+    let radius = dx.hypot(dy);
+    if radius < inner.max(0.) || radius > outer.max(0.) {
+        return None;
+    }
+    // Screen angle → pie angle, the same conversion gpui-base's `Arc`
+    // hit test makes: 0 at 12 o'clock, clockwise, in 0..2π.
+    let angle = (dy.atan2(dx) + std::f32::consts::FRAC_PI_2).rem_euclid(std::f32::consts::TAU);
+    let total: f32 = slices.iter().map(|s| s.cents.max(0) as f32).sum();
+    if total <= 0. {
+        return None;
+    }
+    let mut start = 0.;
+    for (ix, slice) in slices.iter().enumerate() {
+        let value = slice.cents.max(0) as f32;
+        // A slice with no amount takes no angle, as in `Pie::arcs`.
+        if value <= 0. {
+            continue;
+        }
+        let end = start + (value / total) * std::f32::consts::TAU;
+        if (start..end).contains(&angle) {
+            return Some(ix);
+        }
+        start = end;
+    }
+    None
 }
 
 /// The donut/legend split of the measured content area (3.99): which
@@ -488,6 +537,7 @@ impl DashboardState {
             .into_iter()
             .filter(|r| r.cents > 0)
             .map(|r| PieSlice {
+                id: r.id,
                 is_other: false,
                 name: r.name,
                 cents: r.cents,
@@ -524,8 +574,9 @@ impl DashboardState {
     /// The chart's row (3.5, 3.45, donut since 3.99): the category donut
     /// with its total in the hole, a clickable chip legend (3.36), and
     /// the 3.100 dock giving it the panel's size. `PieChart` takes no
-    /// clicks, so all interactivity lives in the legend chips
-    /// (ui-conventions, *Interaction*).
+    /// clicks itself, so since 016 the plot box hit-tests them
+    /// ([`slice_at`]) — a slice answers with its chip's action — and the
+    /// chips carry the rest (ui-conventions, *Interaction*).
     pub(in crate::ui) fn chart_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
         // 3.85: the palette-index map comes from the Catalog, built once
         // per categories reload; the palette itself is the current theme's.
@@ -617,12 +668,36 @@ impl DashboardState {
             let (inner, outer) = donut_radii(side);
             let amount = flow::money(self.donut_total());
             let hole_sub = drilled_name.clone().unwrap_or_else(|| "Expense".into());
+            // 016: `PieChart` paints the ring but takes no clicks, so the
+            // plot box answers them. The click's window position is turned
+            // into box-local coordinates for [`slice_at`] with the box's
+            // own bounds, which the probe below records in `prepaint` —
+            // every frame, before any click is dispatched — into a `Cell`
+            // shared with the listener instead of a field on the state.
+            let plot_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
+            let record = plot_bounds.clone();
+            let clicked = plot_bounds;
+            // The slices as painted this frame: the click maps to the ring
+            // the user is looking at.
+            let clicked_slices = slices.clone();
             Some(
                 div()
+                    .id("chart-plot")
                     .flex_none()
                     .size(px(side))
                     .relative()
+                    // A slice is a click target now, so the ring asks for
+                    // the pointing hand (016).
+                    .cursor_pointer()
                     .debug_selector(|| "chart:plot".into())
+                    .child(
+                        canvas(
+                            move |bounds, _, _| record.set(Some(bounds)),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
                     .child(
                         div().absolute().inset_0().child(
                             PieChart::new(slices.clone())
@@ -639,9 +714,9 @@ impl DashboardState {
                     )
                     // The range's total spend sits in the hole (3.99):
                     // the amount over a muted "Expense", the drilled
-                    // parent's name over its total while drilled. It
-                    // takes no clicks; the ring's hover and the legend
-                    // chips stay live.
+                    // parent's name over its total while drilled. It takes
+                    // no click of its own; a click in the hole answers to
+                    // no slice (016), and the ring's hover stays live.
                     .child(
                         div()
                             .absolute()
@@ -662,7 +737,31 @@ impl DashboardState {
                                     .child(amount.clone()),
                             )
                             .child(div().text_xs().text_color(muted).child(hole_sub.clone())),
-                    ),
+                    )
+                    // 016: a slice of the ring is its legend chip — the
+                    // click runs `click_legend_row` for that slice's
+                    // category, so drilling, selecting, clearing and the
+                    // `Uncategorized` toggle all read the same way. A
+                    // click before the first paint (no bounds), in the
+                    // hole or off the ring, and on the merged `Other` are
+                    // no-ops.
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        let Some(plot) = clicked.get() else {
+                            return;
+                        };
+                        let at = event.position();
+                        let local = point(
+                            (at.x - plot.origin.x).as_f32(),
+                            (at.y - plot.origin.y).as_f32(),
+                        );
+                        let Some(ix) = slice_at(local, side, inner, outer, &clicked_slices) else {
+                            return;
+                        };
+                        let slice = &clicked_slices[ix];
+                        if !slice.is_other {
+                            this.click_legend_row(slice.id, window, cx);
+                        }
+                    })),
             )
         };
 

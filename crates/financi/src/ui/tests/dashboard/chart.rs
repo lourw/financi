@@ -1,7 +1,9 @@
 //! Chart rendering: the donut's slices, its hole total, the tooltip and
-//! legend key, and the measured donut/legend layout (3.99).
+//! legend key, and the measured donut/legend layout (3.99). Slice clicks
+//! and the pure hit test behind them are 016's.
 
 use super::*;
+use crate::ui::dashboard::panels::chart::{PieSlice, slice_at};
 
 /// The legend draws no numbers since 3.31, but the model rows still
 /// carry each parent's amount and share — that is what the slice and
@@ -155,6 +157,225 @@ fn the_other_chip_lists_its_members_and_ignores_clicks(cx: &mut TestAppContext) 
         assert_eq!(d.filter.legend_selection, None);
         assert_eq!(d.filter.chart_parent, None);
     });
+}
+
+/// 016: a slice is a click target like its legend chip. Clicking inside
+/// Food's slice — a point computed from the plot's bounds and the slices'
+/// own angles, not from a selector — drills into Food and filters the
+/// table exactly as `click_legend_row(Some(food))` does. Before 016 the
+/// click landed on nothing: `PieChart` takes no clicks and the plot box
+/// had no handler of its own.
+#[gpui::test]
+fn clicking_a_slice_filters_like_its_legend_chip(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_chart_rows);
+    wait_until(cx, "three chart rows", |cx| {
+        dash(cx, &shell).read(cx).chart_rows.len() == 3
+    });
+    let food = cx.update(|cx| top_category_id(&shell, cx, "Food"));
+    click_slice(cx, handle, &shell, "Food");
+    wait_until(cx, "the slice drills into Food", |cx| {
+        let d = dash(cx, &shell).read(cx);
+        d.filter.chart_parent == Some(food)
+            && d.filter.legend_selection == Some(LegendSelection::Category(food))
+    });
+    // …and the table narrows to Food's two transactions, the chip's doing.
+    wait_until(cx, "the table filters to Food", |cx| {
+        dash(cx, &shell).read(cx).row_count == 2
+    });
+}
+
+/// 016: while drilled, a child's slice is the child's chip — one click
+/// selects it, the next clears, and the chart stays on the children.
+#[gpui::test]
+fn clicking_a_child_slice_selects_it_and_clicking_again_clears(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_chart_rows);
+    wait_until(cx, "three chart rows", |cx| {
+        dash(cx, &shell).read(cx).chart_rows.len() == 3
+    });
+    let food = cx.update(|cx| top_category_id(&shell, cx, "Food"));
+    click_chart_legend(cx, handle, &shell, Some(food));
+    wait_until(cx, "drilled into Food", |cx| {
+        dash(cx, &shell).read(cx).filter.chart_parent == Some(food)
+            && dash(cx, &shell).read(cx).chart_rows.len() == 2
+    });
+    let groceries = cx.update(|cx| find_child(&shell, cx, "Groceries").expect("a Groceries child"));
+
+    click_slice(cx, handle, &shell, "Groceries");
+    wait_until(cx, "the Groceries slice selects it", |cx| {
+        let d = dash(cx, &shell).read(cx);
+        d.filter.legend_selection == Some(LegendSelection::Category(groceries))
+            && d.filter.chart_parent == Some(food)
+            && d.row_count == 1
+    });
+
+    // The second click clears the selection (3.5): the chart stays on
+    // Food's children and the table stops narrowing to the child — the
+    // drill alone narrows nothing there.
+    click_slice(cx, handle, &shell, "Groceries");
+    wait_until(cx, "the second click clears the selection", |cx| {
+        let d = dash(cx, &shell).read(cx);
+        d.filter.legend_selection.is_none()
+            && d.filter.chart_parent == Some(food)
+            && d.row_count == 4
+    });
+}
+
+/// 016: the `Uncategorized` slice is the `Uncategorized` chip — one click
+/// turns the uncategorized filter on (the lone unassigned row), the next
+/// turns it off.
+#[gpui::test]
+fn clicking_the_uncategorized_slice_toggles_the_uncategorized_filter(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_chart_rows);
+    wait_until(cx, "three chart rows", |cx| {
+        dash(cx, &shell).read(cx).chart_rows.len() == 3
+    });
+    click_slice(cx, handle, &shell, "Uncategorized");
+    wait_until(cx, "the uncategorized filter is on", |cx| {
+        let d = dash(cx, &shell).read(cx);
+        matches!(
+            d.filter.legend_selection,
+            Some(LegendSelection::Uncategorized)
+        ) && d.row_count == 1
+    });
+    click_slice(cx, handle, &shell, "Uncategorized");
+    wait_until(cx, "the second click clears it", |cx| {
+        let d = dash(cx, &shell).read(cx);
+        d.filter.legend_selection.is_none() && d.row_count == 4
+    });
+}
+
+/// 016: the merged `Other` slice stays inert like its chip — clicking it
+/// drills and selects nothing.
+#[gpui::test]
+fn clicking_the_other_slice_does_nothing(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_chart_rows);
+    wait_until(cx, "three chart rows", |cx| {
+        dash(cx, &shell).read(cx).chart_rows.len() == 3
+    });
+    set_twelve_categories(cx, &shell);
+    click_slice(cx, handle, &shell, OTHER_NAME);
+    cx.update(|cx| {
+        let d = dash(cx, &shell).read(cx);
+        assert_eq!(d.filter.legend_selection, None, "Other selects nothing");
+        assert_eq!(d.filter.chart_parent, None, "Other drills nothing");
+    });
+}
+
+/// 016: click the donut at the middle of the slice called `name`. The
+/// point follows the donut's own layout — clockwise from 12 o'clock over
+/// the slices' cumulative amounts, halfway between the hole and the rim —
+/// so no test hard-codes a pixel a resize would move.
+fn click_slice(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<Shell>,
+    name: &str,
+) {
+    let slices = cx.update(|cx| {
+        dash(cx, shell).read(cx).chart_slices(
+            &Default::default(),
+            Default::default(),
+            gpui::black(),
+        )
+    });
+    let ix = slices
+        .iter()
+        .position(|s| s.name.as_str() == name)
+        .unwrap_or_else(|| panic!("{name} is one of the donut's slices"));
+    settle(cx, handle);
+    let mut window = VisualTestContext::from_window(handle, cx);
+    let plot = window
+        .debug_bounds("chart:plot")
+        .expect("the donut paints (over the 120 px floor)");
+    let side = f32::from(plot.size.width);
+    let (inner, outer) = donut_radii(side);
+    let radius = (inner + outer) / 2.;
+    let total: f32 = slices.iter().map(|s| s.cents as f32).sum();
+    let before: f32 = slices[..ix].iter().map(|s| s.cents as f32).sum();
+    let angle = (before + slices[ix].cents as f32 / 2.) / total * std::f32::consts::TAU;
+    // Pie angle → screen: 0 at 12 o'clock, positive clockwise.
+    window.simulate_click(
+        point(
+            plot.origin.x + px(side / 2. + radius * angle.sin()),
+            plot.origin.y + px(side / 2. - radius * angle.cos()),
+        ),
+        Modifiers::default(),
+    );
+    cx.run_until_parked();
+}
+
+/// 016: the pure hit test. Four equal slices sweep clockwise from 12
+/// o'clock, so each quadrant answers with its own slice; the hole, the
+/// area outside the ring and a donut with no positive amount answer
+/// `None`, and a zero slice gets no angle to hold a point, exactly as
+/// `PieChart` lays it out.
+#[test]
+fn slice_at_picks_the_slice_under_a_point() {
+    let slice = |name: &str, cents: i64| PieSlice {
+        id: Some(1),
+        is_other: false,
+        name: name.into(),
+        cents,
+        share: 0.25,
+        color: gpui::black(),
+    };
+    let slices = [
+        slice("Food", 100),
+        slice("Transport", 100),
+        slice("Uncategorized", 100),
+        slice("Groceries", 100),
+    ];
+    let side = 200.;
+    let (inner, outer) = donut_radii(side);
+    let centre = side / 2.;
+    let mid = (inner + outer) / 2.;
+    // A point `deg` round from 12 o'clock (clockwise) and `r` out.
+    let at = |deg: f32, r: f32| {
+        let a = deg.to_radians();
+        point(centre + r * a.sin(), centre - r * a.cos())
+    };
+    assert_eq!(
+        slice_at(at(10., mid), side, inner, outer, &slices),
+        Some(0),
+        "just right of 12 o'clock is the first slice"
+    );
+    assert_eq!(
+        slice_at(at(100., mid), side, inner, outer, &slices),
+        Some(1),
+        "the second quadrant is the second slice"
+    );
+    assert_eq!(
+        slice_at(at(190., mid), side, inner, outer, &slices),
+        Some(2),
+        "the third quadrant is the third slice"
+    );
+    assert_eq!(
+        slice_at(at(300., mid), side, inner, outer, &slices),
+        Some(3),
+        "the fourth quadrant is the fourth slice"
+    );
+    assert_eq!(
+        slice_at(at(10., inner / 2.), side, inner, outer, &slices),
+        None,
+        "the hole is not a slice"
+    );
+    assert_eq!(
+        slice_at(at(10., outer + 4.), side, inner, outer, &slices),
+        None,
+        "outside the ring is not a slice"
+    );
+    let empty: [PieSlice; 0] = [];
+    assert_eq!(
+        slice_at(at(10., mid), side, inner, outer, &empty),
+        None,
+        "past the end of the slices is nothing"
+    );
+    let only = [slice("Food", 100), slice("Transport", 0)];
+    assert_eq!(
+        slice_at(at(200., mid), side, inner, outer, &only),
+        Some(0),
+        "a zero slice takes no angle, so the one slice keeps the ring"
+    );
 }
 
 /// 3.46 carried to the donut: selecting a category keeps its slice at
