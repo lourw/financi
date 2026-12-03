@@ -110,6 +110,11 @@ pub(in crate::ui) enum PendingCatWrite {
     Delete,
 }
 
+/// 21 T6: the row cap of the detail's Transactions region — the
+/// `limit` handed to `list_category_transactions`, so a huge category
+/// loads and paints only its 200 newest rows.
+pub(in crate::ui) const CAT_TXNS_LIMIT: i64 = 200;
+
 /// The Categories page (3.74 state, 3.81 entity): the category tree, the
 /// detail pane for the selected category (rename, subcategory, move,
 /// delete), and the category's rule list — the rule rows themselves are
@@ -165,6 +170,18 @@ pub(in crate::ui) struct CategoriesPage {
     pub(in crate::ui) counts: HashMap<i64, i64>,
     pub(in crate::ui) rules: Vec<Rule>,
     pub(in crate::ui) uses: HashMap<i64, usize>,
+    // -- The detail's Transactions region (21 T6). `cat_txns` is the
+    // selected category's (and its children's) non-hidden rows, loaded
+    // per selection through `list_category_transactions`; the list's
+    // items are built once per load into `cat_txns_items` and shared,
+    // never rebuilt per frame.
+    pub(in crate::ui) cat_txns: Rc<Vec<TransactionRow>>,
+    cat_txns_items: Rc<Vec<DataItem>>,
+    /// The in-flight `cat_txns:<id>` job (the matches panel's pattern:
+    /// a newer selection supersedes the pending query).
+    cat_txns_task: Option<Task<()>>,
+    /// 3.21: page-owned scroll handle for the region's list.
+    pub(in crate::ui) cat_txns_scroll: VirtualListScrollHandle,
     // -- State (3.74).
     /// The category the detail pane shows; the shell keeps a mirror of
     /// this for the rule list (see the module docs).
@@ -261,6 +278,16 @@ impl PageEntity for CategoriesPage {
             self.cat_choices_held = Some(choices);
             self.cat_pickers_need_items = true;
         }
+        // 21 T6 fix: the detail's Transactions region reloads with every
+        // refresh, like the Rules matches panel (`RulesPage::apply`): a
+        // row hidden or re-categorized while the page is away must drop
+        // out of the region on the return, not sit there until the next
+        // selection. The keyed worker call keeps the double load from
+        // `note_selected` harmless — the later call supersedes the
+        // earlier, and the result guard drops stale answers.
+        if let Some(id) = self.selected_category {
+            self.load_category_transactions(id, cx);
+        }
     }
 }
 
@@ -329,6 +356,10 @@ impl CategoriesPage {
             counts: HashMap::new(),
             rules: Vec::new(),
             uses: HashMap::new(),
+            cat_txns: Rc::new(Vec::new()),
+            cat_txns_items: Rc::new(Vec::new()),
+            cat_txns_task: None,
+            cat_txns_scroll: VirtualListScrollHandle::new(),
             selected_category: None,
             new_parent_name,
             new_parent_kind,
@@ -451,9 +482,59 @@ impl CategoriesPage {
         // resets (the reset point 3.21 documented).
         if changed {
             self.rule_scroll.set_offset(Point::default());
+            // 21 T6: the detail's Transactions region follows the same
+            // rule — new selection, new rows, back to the top. The clear
+            // lives here, not in the loader: a refresh reload (apply)
+            // keeps the rows on screen until the answer lands, the way
+            // the matches panel does.
+            self.cat_txns = Rc::new(Vec::new());
+            self.cat_txns_items = Rc::new(Vec::new());
+            self.cat_txns_scroll.set_offset(Point::default());
+            self.load_category_transactions(id, cx);
         }
         self.rebuild_move_target(window, cx);
         cx.notify();
+    }
+
+    /// Load the selected category's transactions for the detail panel
+    /// (21 T6): every non-hidden row of the category *and its children*,
+    /// newest first, capped at [`CAT_TXNS_LIMIT`]. The keyed worker call
+    /// is the Rules matches panel's pattern — a newer load supersedes the
+    /// pending query, and a result whose selection has moved on is
+    /// dropped. The list's items are built once, here, from the same rows
+    /// the cells callback reads. Called on selection change *and* from
+    /// `apply` on every refresh; the rows stay on screen until the answer
+    /// lands (the matches panel's behaviour — no disappear-and-pop, no
+    /// scroll jump). Clearing and the top-reset belong to the selection
+    /// change itself (`note_selected`).
+    fn load_category_transactions(&mut self, id: i64, cx: &mut Context<Self>) {
+        let db = self.db.clone();
+        self.cat_txns_task = Some(cx.spawn(async move |this, cx| {
+            let rows = db
+                .call_keyed(&format!("cat_txns:{id}"), move |conn| {
+                    list_category_transactions(conn, id, CAT_TXNS_LIMIT)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.selected_category != Some(id) {
+                    return;
+                }
+                if let Ok(rows) = rows {
+                    this.cat_txns_items = Rc::new(
+                        rows.iter()
+                            .enumerate()
+                            .map(|(ix, row)| DataItem::Row {
+                                id: ix,
+                                selected: false,
+                                selector: format!("cat:txn-row:{}", row.id),
+                            })
+                            .collect(),
+                    );
+                    this.cat_txns = Rc::new(rows);
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     /// A tree row was clicked: move the page's selection and the shell's
@@ -589,6 +670,11 @@ impl CategoriesPage {
     /// file may not have.
     pub(in crate::ui) fn reset_after_restore(&mut self, cx: &mut Context<Self>) {
         self.selected_category = None;
+        // 21 T6: the transactions mirror names rows the new file may not
+        // have; drop it with the selection that owned it.
+        self.cat_txns = Rc::new(Vec::new());
+        self.cat_txns_items = Rc::new(Vec::new());
+        self.cat_txns_task = None;
         self.renaming = false;
         self.new_category_open = false;
         self.confirm_delete_category = None;

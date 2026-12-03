@@ -636,6 +636,21 @@ impl DashboardState {
     /// Today, for the preset ranges; `preset_range` itself never reads a
     /// clock.
     pub(in crate::ui) fn today() -> NaiveDate {
-        chrono::Local::now().date_naive()
+        // Tests run on a pinned clock (mid-November 2026): the suite's
+        // hard-dated fixtures and expected month grids are written for
+        // that month, and the real "Last 3 months" window stopped
+        // covering the Sep–Oct 2026 demo data on 2026-12-01 — on the
+        // wall clock the suite rots. Tests that want relative dates read
+        // them from this same seam, so they stay relative to the pinned
+        // day (and the pinned month keeps the default preset what the
+        // expectations assume).
+        #[cfg(test)]
+        {
+            NaiveDate::from_ymd_opt(2026, 11, 15).unwrap()
+        }
+        #[cfg(not(test))]
+        {
+            chrono::Local::now().date_naive()
+        }
     }
 }

@@ -1,0 +1,397 @@
+{
+  "version": 1,
+  "id": 21,
+  "slug": "fix-transfers-being-invisible-blank-tran",
+  "title": "Fix transfers being invisible: blank Transfers page and no transfer rows on category click",
+  "kind": "fix",
+  "scope": "transfers",
+  "priority": 1,
+  "status": "merged",
+  "park_reason": "",
+  "base": "89331bb9f30de25998df82d52513bf1f5c209e37",
+  "created": 1795850367.860029,
+  "updated": 1796263245.0391912,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Add list_transfers and regression tests in financi-db",
+      "covers": "AC1,AC2",
+      "deps": "",
+      "status": "verified",
+      "sha": "1d308c5bf7751b4444590180e7bfce89249ae5e3",
+      "note": "list_transfers + TransferPair added and exported in financi-db with 2 passing unit tests (pairs newest-first, unpaired rows, hidden excluded); gate PASS.",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Show transfers on the Transfers page",
+      "covers": "AC1,AC3,AC5",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "89331bb9f30de25998df82d52513bf1f5c209e37",
+      "note": "Kept the interrupted attempt's implementation; re-verified focused tests and gate green, both regression tests pass; report saved.",
+      "fixes": 2
+    },
+    {
+      "n": 3,
+      "title": "Selecting a transfer category shows its rows; Categories page lists transactions",
+      "covers": "AC1,AC4,AC5",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "3c29de46106b0b9bc2ae0ca9ac621f2c52cef0ab",
+      "note": "No work remained: FilterSql override (views.rs:183-201) + test selecting_a_transfer_category_overrides_the_exclusion + pub(super) seed helper were swept into T5 fix-1 commit 3c29de4; the date-rot blocker is fixed by the pinned today() clock; gate green at T6 (6a6927e) and focused views.rs test re-run green at rescope.",
+      "fixes": 0
+    },
+    {
+      "n": 4,
+      "title": "Dashboard: selected transfer category keeps its rows with Include transfers off",
+      "covers": "AC1,AC4",
+      "deps": "T3",
+      "status": "verified",
+      "sha": "9fac26e220019730bad33d0fdaaa13f815ebc5d4",
+      "note": "New dashboard test fails-then-passes; load.rs revalidation now keeps transfer-kind legend selections alive while Include transfers is off (86 lines, gate PASS).",
+      "fixes": 0
+    },
+    {
+      "n": 5,
+      "title": "DB: list_category_transactions query for the Categories page",
+      "covers": "AC4",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "3c29de46106b0b9bc2ae0ca9ac621f2c52cef0ab",
+      "note": "list_category_transactions + tests landed; fixed the 34 date-rot timeouts by pinning the test clock in DashboardState::today(); gate PASS.",
+      "fixes": 1
+    },
+    {
+      "n": 6,
+      "title": "Categories detail: Transactions region under Rules",
+      "covers": "AC4,AC5",
+      "deps": "T5",
+      "status": "verified",
+      "sha": "6a6927e5ef80a8ff028574f0e7f0c1a96e8dcca7",
+      "note": "apply() reloads cat_txns on every refresh (matches-panel pattern); regression test for the hide-while-away round-trip red→green; gate PASS (fmt, clippy, tests).",
+      "fixes": 1
+    }
+  ],
+  "usage": {
+    "runs": 25,
+    "cost_usd": 0,
+    "secs": 44869.670609759,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1795850367.8613126,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1795850367.912632,
+      "kind": "doc",
+      "msg": "imported plan (3 tasks)"
+    },
+    {
+      "ts": 1795850367.915437,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1795852263.2437785,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1795858577.3931932,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1795940520.8670168,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1795940531.499991,
+      "task": 1,
+      "kind": "commit",
+      "msg": "1d308c5b 2 files changed, 218 insertions(+), 2 deletions(-)"
+    },
+    {
+      "ts": 1795941375.797186,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1795941385.843075,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1795945302.360975,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1795947775.7215173,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1795947990.7212489,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1795948001.330697,
+      "task": 2,
+      "kind": "commit",
+      "msg": "89331bb9 5 files changed, 410 insertions(+), 119 deletions(-)"
+    },
+    {
+      "ts": 1795948775.7310328,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1795948798.7376008,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1795952425.1602802,
+      "task": 3,
+      "kind": "task",
+      "msg": "blocked: builder returned no STATUS block (see .factory/logs/jobs)"
+    },
+    {
+      "ts": 1795952425.1669178,
+      "kind": "status",
+      "msg": "parked (T3 builder returned no STATUS block (see .factory/logs/jobs))"
+    },
+    {
+      "ts": 1796013436.2072911,
+      "kind": "status",
+      "msg": "ready (unparked)"
+    },
+    {
+      "ts": 1796231643.5168364,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1796232157.3799741,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796237167.0339298,
+      "task": 3,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796240932.7837474,
+      "task": 3,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796244216.5619469,
+      "task": 3,
+      "kind": "task",
+      "msg": "blocked: still failing after 2 fix rounds: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796245490.1119964,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796245502.699531,
+      "task": 3,
+      "kind": "task",
+      "msg": "todo: rescoped: narrow to the uncommitted FilterSql override + DB test (verified green at rescope); UI halves split to T4-T6"
+    },
+    {
+      "ts": 1796245577.761055,
+      "task": 4,
+      "kind": "task",
+      "msg": "added: Dashboard: selected transfer category keeps its rows with Include transfers off"
+    },
+    {
+      "ts": 1796245654.9788451,
+      "task": 5,
+      "kind": "task",
+      "msg": "added: DB: list_category_transactions query for the Categories page"
+    },
+    {
+      "ts": 1796245717.640339,
+      "task": 6,
+      "kind": "task",
+      "msg": "added: Categories detail: Transactions region under Rules"
+    },
+    {
+      "ts": 1796245758.7195337,
+      "kind": "item",
+      "msg": "rescoped: Split the 3-concern T3 into a verify-only task for its already-green uncommitted DB fix plus three granular tasks (dashboard test, DB query, Categories UI region); all ACs covered, nothing blocked."
+    },
+    {
+      "ts": 1796247746.030281,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796247794.6856604,
+      "task": 3,
+      "kind": "task",
+      "msg": "blocked: builder blocked: T3 code verified and focused test green; gate red from 34 pre-existing date-rot failures (Last-3-months default range vs hard-dated Sep–Oct 2026 fixture, broke 2026-12-01) — needs a separate fix item before any task can land green."
+    },
+    {
+      "ts": 1796249591.315598,
+      "task": 5,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796249921.9227371,
+      "task": 5,
+      "kind": "task",
+      "msg": "failed: gate failed after the builder finished:"
+    },
+    {
+      "ts": 1796251409.1357727,
+      "task": 5,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796251430.4052951,
+      "task": 5,
+      "kind": "commit",
+      "msg": "3c29de46 5 files changed, 224 insertions(+), 21 deletions(-)"
+    },
+    {
+      "ts": 1796252551.149872,
+      "task": 5,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796252576.4500232,
+      "task": 5,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796255893.9695258,
+      "task": 6,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796255917.9797473,
+      "task": 6,
+      "kind": "commit",
+      "msg": "96936ac7 7 files changed, 341 insertions(+), 4 deletions(-)"
+    },
+    {
+      "ts": 1796256705.3984017,
+      "task": 6,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796256716.3535488,
+      "task": 6,
+      "kind": "task",
+      "msg": "failed: `categories/mod.rs:255` — `cat_txns` reloads only on selection change, so the detail's Transactions region goes stale (e.g. lists a row hidden on the dashboard) while the rest of the page refreshes; RulesPage::apply's matches-reload pattern was not copied."
+    },
+    {
+      "ts": 1796259160.6002543,
+      "task": 6,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796259177.4037166,
+      "task": 6,
+      "kind": "commit",
+      "msg": "6a6927e5 3 files changed, 92 insertions(+), 9 deletions(-)"
+    },
+    {
+      "ts": 1796259948.17722,
+      "task": 6,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796259960.1317997,
+      "task": 6,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796260731.5581884,
+      "task": 3,
+      "kind": "task",
+      "msg": "verified: No work remained: FilterSql override (views.rs:183-201) + test selecting_a_transfer_category_overrides_the_exclusion + pub(super) seed helper were swept into T5 fix-1 commit 3c29de4; the date-rot blocker is fixed by the pinned today() clock; gate green at T6 (6a6927e) and focused views.rs "
+    },
+    {
+      "ts": 1796260758.7125714,
+      "kind": "item",
+      "msg": "rescoped: T3's blocker was stale — its work landed absorbed into T5's fix-1 commit and the date-rot gate failures were fixed by the pinned test clock, so T3 is verified against 3c29de4 and only small T4 remains."
+    },
+    {
+      "ts": 1796262425.9080088,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796262432.2884247,
+      "task": 4,
+      "kind": "commit",
+      "msg": "9fac26e2 2 files changed, 86 insertions(+), 3 deletions(-)"
+    },
+    {
+      "ts": 1796263027.904699,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796263041.0864441,
+      "task": 4,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796263041.088954,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796263217.976223,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1796263245.0403755,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

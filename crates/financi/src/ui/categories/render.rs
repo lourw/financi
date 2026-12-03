@@ -1008,6 +1008,81 @@ impl Render for CategoriesPage {
                                 )
                             }),
                     )
+                    // Transactions of this category and its children
+                    // (21 T6): a compact matches-panel-style list under
+                    // Rules — Date, Merchant, Account, Amount, newest
+                    // first, hidden rows excluded, capped. The region is
+                    // omitted entirely when the category has none; the
+                    // Rules section keeps the panel's remaining height.
+                    .when(!self.cat_txns.is_empty(), |panel| {
+                        let rows = self.cat_txns.clone();
+                        panel.child(
+                            v_flex()
+                                .flex_1()
+                                .min_h_0()
+                                .gap_2()
+                                .border_t_1()
+                                .border_color(border)
+                                .pt_2()
+                                .debug_selector(|| "cat:txns-section".into())
+                                .child(region_title("Transactions"))
+                                .child(
+                                    DataList::with_items(
+                                        cx.entity(),
+                                        cat_txns_columns(),
+                                        self.cat_txns_items.clone(),
+                                    )
+                                    .hide_heading()
+                                    .scroll(self.cat_txns_scroll.clone())
+                                    .selector("cat:txns-list")
+                                    .cells(move |_this, item, _measuring, _window, _cx| {
+                                        let DataItem::Row { id, .. } = item else {
+                                            return Vec::new();
+                                        };
+                                        // The row `id`s index the loaded
+                                        // rows vec, so painting is O(1).
+                                        let Some(row) = rows.get(*id) else {
+                                            return Vec::new();
+                                        };
+                                        vec![
+                                            ListCell::from(
+                                                div()
+                                                    .child(row.posted_date.clone())
+                                                    .into_any_element(),
+                                            ),
+                                            ListCell::from(
+                                                div()
+                                                    .w_full()
+                                                    .min_w_0()
+                                                    .overflow_hidden()
+                                                    .text_ellipsis()
+                                                    .child(financi_core::parse::merchant(
+                                                        &row.description,
+                                                    ))
+                                                    .into_any_element(),
+                                            ),
+                                            ListCell::from(
+                                                div()
+                                                    .w_full()
+                                                    .min_w_0()
+                                                    .overflow_hidden()
+                                                    .text_ellipsis()
+                                                    .text_sm()
+                                                    .text_color(muted)
+                                                    .child(row.account.clone())
+                                                    .into_any_element(),
+                                            ),
+                                            ListCell::from(
+                                                h_flex()
+                                                    .justify_end()
+                                                    .child(flow::money(row.amount_cents))
+                                                    .into_any_element(),
+                                            ),
+                                        ]
+                                    }),
+                                ),
+                        )
+                    })
                     .into_any_element()
             }
         };
@@ -1161,4 +1236,17 @@ impl Render for CategoriesPage {
             )
             .into_any_element()
     }
+}
+
+/// The detail's Transactions list columns (21 T6): Date, the one flex
+/// Merchant, Account and a right-aligned Amount — the Rules matches
+/// panel's shape with Description standing for Merchant (ui-conventions
+/// *Categories*).
+fn cat_txns_columns() -> Vec<DataCol> {
+    vec![
+        DataCol::new("Date", Col::Fixed(110.), ColAlign::Left),
+        DataCol::new("Merchant", Col::Flex, ColAlign::Left),
+        DataCol::new("Account", Col::Fixed(140.), ColAlign::Left),
+        DataCol::new("Amount", Col::Fixed(110.), ColAlign::Right),
+    ]
 }

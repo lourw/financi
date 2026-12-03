@@ -335,6 +335,148 @@ fn marking_a_review_not_a_transfer_clears_it_and_blocks_re_pairing(cx: &mut Test
     });
 }
 
+/// 21 T2: a paired between-accounts transfer and a paired card payment,
+/// with no open reviews left behind. Returns
+/// `(out, into, pay_out, pay_in)`; the pairing categorized and locked
+/// both pairs at seed time. 21 T3: shared with the dashboard tests.
+pub(super) fn seed_paired_transfers_and_card_payment(
+    conn: &financi_db::rusqlite::Connection,
+) -> (i64, i64, i64, i64) {
+    let alpha = create_account(conn, "simplii", "Alpha Chequing", AccountKind::Chequing).unwrap();
+    let beta = create_account(conn, "simplii", "Beta Savings", AccountKind::Savings).unwrap();
+    let card = create_account(conn, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+    let ai = seed_import(conn, alpha);
+    let bi = seed_import(conn, beta);
+    let ci = seed_import(conn, card);
+    let out = seed_txn(
+        conn,
+        ai,
+        alpha,
+        0,
+        "2026-11-05",
+        -75_000,
+        "INTERAC TRANSFER OUT",
+    );
+    let into = seed_txn(
+        conn,
+        bi,
+        beta,
+        0,
+        "2026-11-06",
+        75_000,
+        "INTERAC TRANSFER IN",
+    );
+    let pay_out = seed_txn(
+        conn,
+        ai,
+        alpha,
+        1,
+        "2026-11-08",
+        -30_000,
+        "CREDIT CARD PAYMENT",
+    );
+    let pay_in = seed_txn(
+        conn,
+        ci,
+        card,
+        0,
+        "2026-11-08",
+        30_000,
+        "PAYMENT RECEIVED - THANK YOU",
+    );
+    // The credit-card side arrives as a locked Card Payment row (2.5) —
+    // that is what makes the card-payment match eligible.
+    let card_payment = financi_db::categories::card_payment_category(conn).unwrap();
+    conn.execute(
+        "UPDATE transactions SET category_id = ?1, category_locked = 1 WHERE id = ?2",
+        (card_payment, pay_in),
+    )
+    .unwrap();
+    financi_db::run_transfer_pairing(conn).unwrap();
+    (out, into, pay_out, pay_in)
+}
+
+/// 21 T2 regression: with paired transfers and card payments and no open
+/// reviews, the Transfers page lists the transfers — not the empty state.
+#[gpui::test]
+fn transfers_page_lists_paired_transfers_without_reviews(cx: &mut TestAppContext) {
+    let mut seeded = None;
+    let (handle, shell) = open_shell(cx, |c| {
+        seeded = Some(seed_paired_transfers_and_card_payment(c))
+    });
+    let Some((out, _, pay_out, _)) = seeded else {
+        unreachable!()
+    };
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Transfers, cx)));
+    wait_until(cx, "both transfers listed", |cx| {
+        shell.read(cx).transfers.read(cx).transfers.len() == 2
+    });
+    // No reviews were open, so nothing is under review and the page's
+    // review list stayed empty.
+    cx.update(|cx| {
+        assert!(
+            shell
+                .read(cx)
+                .transfers
+                .read(cx)
+                .transfer_reviews
+                .is_empty()
+        );
+    });
+    resize_and_draw(cx, handle, 900., 560.);
+    assert!(
+        !paints(cx, handle, "transfers:empty"),
+        "transfers exist, so the empty state is gone"
+    );
+    assert!(paints(cx, handle, "transfers:pairs"), "the list paints");
+    assert!(
+        paints(cx, handle, format!("transfers:pair:{out}")),
+        "the between-accounts pair is listed"
+    );
+    assert!(
+        paints(cx, handle, format!("transfers:pair:{pay_out}")),
+        "the card-payment pair is listed"
+    );
+}
+
+/// 21 T2: the pair row's Unpair action clears the link (both sides back
+/// under the rules), the row leaves the list, and with no reviews either
+/// the page falls back to the "No transfers yet." empty state.
+#[gpui::test]
+fn unpair_from_transfers_page(cx: &mut TestAppContext) {
+    let mut seeded = None;
+    let (handle, shell) = open_shell(cx, |c| seeded = Some(seed_paired_transfer(c)));
+    let Some((out, _)) = seeded else {
+        unreachable!()
+    };
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Transfers, cx)));
+    wait_until(cx, "the pair listed", |cx| {
+        shell.read(cx).transfers.read(cx).transfers.len() == 1
+    });
+    resize_and_draw(cx, handle, 900., 560.);
+    // The Unpair button is hover-revealed (ui-conventions *Lists*): move
+    // the mouse over the row so it paints, then click it.
+    let mut window = VisualTestContext::from_window(handle, cx);
+    let row = bounds(cx, handle, format!("transfers:pair:{out}"));
+    window.simulate_mouse_move(row.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    draw_frame(cx, handle);
+    assert!(paints(cx, handle, format!("transfers:unpair:{out}")));
+    click(cx, handle, format!("transfers:unpair:{out}"));
+    wait_until(cx, "pair gone from the list", |cx| {
+        shell.read(cx).transfers.read(cx).transfers.is_empty()
+    });
+    cx.update(|cx| {
+        assert_eq!(
+            last_toast(&shell, cx),
+            Some(("Unpaired transaction.".into(), false))
+        );
+    });
+    // Both sections are empty now: the empty state paints.
+    resize_and_draw(cx, handle, 900., 560.);
+    assert!(paints(cx, handle, "transfers:empty"));
+}
+
 #[gpui::test]
 fn unpairing_a_row_clears_both_sides_and_they_stay_apart(cx: &mut TestAppContext) {
     let mut seeded = None;

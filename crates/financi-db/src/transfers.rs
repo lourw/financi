@@ -470,6 +470,74 @@ pub fn list_transfer_reviews(conn: &Connection) -> Result<Vec<TransferReview>> {
     Ok(out)
 }
 
+/// One row of the Transfers list: a paired transfer (both legs) or a
+/// transfer-category row that never paired — a lone card payment or an
+/// own-account leg waiting for its counterpart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferPair {
+    /// The outgoing leg's id; the row itself when unpaired.
+    pub out_id: i64,
+    /// The incoming leg's id; `None` when unpaired.
+    pub in_id: Option<i64>,
+    /// Posted date of the outgoing leg (the row itself when unpaired).
+    pub date: String,
+    /// `Institution · account` of the outgoing leg.
+    pub from_account: String,
+    /// `Institution · account` of the incoming leg; `None` when unpaired.
+    pub to_account: Option<String>,
+    /// The outgoing leg's amount (negative: money out); the row's own
+    /// amount, either sign, when unpaired.
+    pub amount_cents: i64,
+    /// The transfer category's name: `Card Payment` or `Between Accounts`.
+    pub kind: String,
+}
+
+/// Every transfer the Transfers page lists: each paired transfer once
+/// (legs ordered out → in: the negative leg owns the entry) plus every
+/// unpaired transfer-category row, hidden rows excluded, newest posted
+/// date first then id. Reviews are asked separately by
+/// [`list_transfer_reviews`]; a row under review is unpaired, so it
+/// appears here too until it is resolved or excluded.
+pub fn list_transfers(conn: &Connection) -> Result<Vec<TransferPair>> {
+    let mut stmt = conn.prepare(
+        "SELECT o.id, i.id, o.posted_date,
+                io.name || ' · ' || oa.name, ii.name || ' · ' || ia.name,
+                o.amount_cents, c.name
+           FROM transactions o
+           JOIN transactions i ON i.id = o.transfer_pair_id
+           JOIN categories c ON c.id = o.category_id
+           JOIN accounts oa ON oa.id = o.account_id
+           JOIN institutions io ON io.id = oa.institution_id
+           JOIN accounts ia ON ia.id = i.account_id
+           JOIN institutions ii ON ii.id = ia.institution_id
+          WHERE o.amount_cents < 0 AND o.hidden = 0 AND i.hidden = 0
+         UNION ALL
+         SELECT t.id, NULL, t.posted_date,
+                i.name || ' · ' || a.name, NULL, t.amount_cents, c.name
+           FROM transactions t
+           JOIN categories c ON c.id = t.category_id
+           JOIN accounts a ON a.id = t.account_id
+           JOIN institutions i ON i.id = a.institution_id
+          WHERE c.kind = 'transfer' AND t.transfer_pair_id IS NULL
+            AND t.hidden = 0
+          ORDER BY 3 DESC, 1 DESC",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(TransferPair {
+                out_id: r.get(0)?,
+                in_id: r.get(1)?,
+                date: r.get(2)?,
+                from_account: r.get(3)?,
+                to_account: r.get(4)?,
+                amount_cents: r.get(5)?,
+                kind: r.get(6)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
 /// Resolve one open review (Transfers page, 4.2): pair the row with
 /// `candidate`, or mark it *not a transfer* when `candidate` is `None`.
 ///
@@ -1569,5 +1637,153 @@ mod tests {
         assert_eq!(ids, [c1, c2]);
         assert_eq!(r.candidates[0].posted_date, "2026-10-25");
         assert_eq!(r.candidates[0].amount_cents, 150_000);
+    }
+
+    #[test]
+    fn list_transfers_lists_pairs_and_unpaired_rows_newest_first() {
+        // Regression (021): the Transfers page showed only reviews, so a
+        // database of settled paired transfers and lone card payments —
+        // no open reviews — listed nothing at all.
+        let conn = open_in_memory().unwrap();
+        let (cheq, card, sav) = (
+            chequing(&conn, "Chequing"),
+            credit(&conn, "Cobalt"),
+            savings(&conn, "Savings"),
+        );
+        // A card payment pair: 150.00 out of Chequing into Cobalt.
+        let cp_out = row(
+            &conn,
+            cheq,
+            "2026-10-26",
+            -150_000,
+            "CREDIT CARD PAYMENT",
+            None,
+        );
+        let cp_in = card_payment_row(&conn, card, "2026-10-25", 150_000);
+        // A between-accounts pair: 200.00 out of Chequing into Savings.
+        let ba_out = row(
+            &conn,
+            cheq,
+            "2026-11-02",
+            -200_000,
+            "TRANSFER TO SAVINGS",
+            None,
+        );
+        let ba_in = row(
+            &conn,
+            sav,
+            "2026-11-02",
+            200_000,
+            "TRANSFER FROM CHEQUING",
+            None,
+        );
+        // A card payment row with no counterpart: stays unpaired, but is
+        // still a transfer the page must show.
+        let lonely = card_payment_row(&conn, card, "2026-11-05", 75_000);
+        // A purchase: never listed.
+        row(&conn, cheq, "2026-11-04", -12_345, "CAFE LATTE", None);
+
+        run_transfer_pairing(&conn).unwrap();
+        assert!(
+            list_transfer_reviews(&conn).unwrap().is_empty(),
+            "the seeded pairs are unambiguous: no reviews remain"
+        );
+
+        assert_eq!(
+            list_transfers(&conn).unwrap(),
+            vec![
+                TransferPair {
+                    out_id: lonely,
+                    in_id: None,
+                    date: "2026-11-05".to_string(),
+                    from_account: "American Express · Cobalt".to_string(),
+                    to_account: None,
+                    amount_cents: 75_000,
+                    kind: "Card Payment".to_string(),
+                },
+                TransferPair {
+                    out_id: ba_out,
+                    in_id: Some(ba_in),
+                    date: "2026-11-02".to_string(),
+                    from_account: "American Express · Chequing".to_string(),
+                    to_account: Some("American Express · Savings".to_string()),
+                    amount_cents: -200_000,
+                    kind: "Between Accounts".to_string(),
+                },
+                TransferPair {
+                    out_id: cp_out,
+                    in_id: Some(cp_in),
+                    date: "2026-10-26".to_string(),
+                    from_account: "American Express · Chequing".to_string(),
+                    to_account: Some("American Express · Cobalt".to_string()),
+                    amount_cents: -150_000,
+                    kind: "Card Payment".to_string(),
+                },
+            ],
+        );
+
+        // The other half of the bug: the same rows filtered out of the
+        // dashboard table by the Transfers *parent* category, legs and all.
+        use crate::{TxTableFilter, ViewFilter, list_transactions_filtered};
+        let parent: i64 = conn
+            .query_row(
+                "SELECT parent_id FROM categories WHERE id = ?1",
+                [card_payment_category(&conn).unwrap()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let rows = list_transactions_filtered(
+            &conn,
+            &ViewFilter {
+                include_transfers: true,
+                ..Default::default()
+            },
+            &TxTableFilter {
+                category_id: Some(parent),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+        ids.sort_unstable();
+        let mut want = [cp_out, cp_in, ba_out, ba_in, lonely];
+        want.sort_unstable();
+        assert_eq!(ids, want, "the category filter lists every transfer leg");
+    }
+
+    #[test]
+    fn list_transfers_excludes_hidden_rows() {
+        let conn = open_in_memory().unwrap();
+        let (cheq, card) = (chequing(&conn, "Chequing"), credit(&conn, "Cobalt"));
+        let out = row(
+            &conn,
+            cheq,
+            "2026-10-26",
+            -150_000,
+            "CREDIT CARD PAYMENT",
+            None,
+        );
+        let inp = card_payment_row(&conn, card, "2026-10-25", 150_000);
+        let lonely = card_payment_row(&conn, card, "2026-11-05", 75_000);
+        run_transfer_pairing(&conn).unwrap();
+        assert_eq!(list_transfers(&conn).unwrap().len(), 2);
+
+        let listed = |conn: &Connection| -> Vec<i64> {
+            list_transfers(conn)
+                .unwrap()
+                .iter()
+                .map(|t| t.out_id)
+                .collect()
+        };
+        // Hiding either leg hides the whole pair…
+        crate::overrides::set_hidden(&conn, out, true).unwrap();
+        assert_eq!(listed(&conn), [lonely]);
+        crate::overrides::set_hidden(&conn, out, false).unwrap();
+        crate::overrides::set_hidden(&conn, inp, true).unwrap();
+        assert_eq!(listed(&conn), [lonely]);
+        crate::overrides::set_hidden(&conn, inp, false).unwrap();
+        // …and hiding a row hides the row.
+        crate::overrides::set_hidden(&conn, lonely, true).unwrap();
+        assert_eq!(listed(&conn), [out]);
     }
 }

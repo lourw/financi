@@ -1,0 +1,8 @@
+- Money is integer cents; negative = money out. Row hashes use the raw exported strings: never normalize before hashing, and never change an existing parser's `row_hash` inputs.
+- `crates/financi-db/migrations/0001_init.sql` is frozen. Schema changes go in a new numbered migration.
+- Every change lands with tests and synthetic data. Never add real bank data (CSV files are git-ignored except under `**/fixtures/**`).
+- UI tasks: follow `docs/ui-conventions.md` (name the component/token, don't hard-code pixels) and `docs/gpui.md`. If a task contradicts the conventions, change the convention doc in the same commit instead of adding an exception. Backend tasks skip both docs.
+- Keep files workable: split a file when a task would make you read most of it (~2,000 lines is the signal). Splits are pure moves in their own `refactor:` commit before the real change, with public paths kept via `pub use`.
+- Trim cargo output: pipe through `grep -E '^(error|warning|test result|failures:|---- )' -A 10 | head -120`.
+- Several queued items add migrations. Take the next free number in `crates/financi-db/migrations/` at build time; if a merged item already took it, renumber yours (never edit a migration that merged).
+- Views and seeded tests must not read the wall clock directly: route "today" through a pinable function (e.g. `DashboardState::today()`) so date-relative fixtures can't rot or time out.

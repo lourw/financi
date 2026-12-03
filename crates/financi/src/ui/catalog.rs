@@ -204,6 +204,9 @@ pub(super) struct Snapshot {
     pub uncategorized: i64,
     pub queue: Vec<UncategorizedGroup>,
     pub reviews: Vec<TransferReview>,
+    /// 21 T2: the Transfers page's transfer list (paired transfers and
+    /// unpaired transfer rows), loaded with the reviews on the same domain.
+    pub transfers: Vec<TransferPair>,
     pub imports: Vec<ImportEntry>,
 }
 
@@ -573,6 +576,7 @@ impl Catalog {
         }
         if sections & S_TRANSFERS != 0 {
             self.snap.reviews = s.reviews;
+            self.snap.transfers = s.transfers;
         }
         if sections & S_IMPORTS != 0 {
             self.snap.imports = s.imports;
@@ -651,6 +655,8 @@ fn load_sections(
     if sections & S_TRANSFERS != 0 {
         log.record("list_transfer_reviews");
         snap.reviews = list_transfer_reviews(c)?;
+        log.record("list_transfers");
+        snap.transfers = list_transfers(c)?;
     }
     if sections & S_IMPORTS != 0 {
         log.record("list_imports");

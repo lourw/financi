@@ -1,0 +1,10 @@
+Status: done
+Gate: PASS (format, lint, test)
+## Changed
+- `crates/financi/src/ui/tests/dashboard/legend_selection.rs`: new test `selecting_transfers_filters_table_without_include_transfers` — opens the shell seeded with `seed_paired_transfers_and_card_payment` (wrapped closure), asserts the 4 legs are hidden with the default-off flag, turns the flag on, clicks the Transfers legend parent, then turns the flag off and asserts `filter.legend_selection` is still `Some(LegendSelection::Category(transfers))` and the table still holds exactly those 4 rows.
+- `crates/financi/src/ui/dashboard/load.rs`: minimal production fix — `apply_dashboard_rows`' stale-selection revalidation now skips the drop for transfer-kind selections via a new `is_transfer_category(id)` helper (matches the `Transfers` parent or a child by `CategoryKind::Transfer` in `self.categories`). The chart (aggregate) drops transfer rows while the flag is off, which used to clear the selection; the table's SQL override from T3 keeps those rows listed, so the selection stays. Nothing else about revalidation changed (drill clearing, month, uncategorized all as before).
+## Tests
+- `selecting_transfers_filters_table_without_include_transfers` in `crates/financi/src/ui/tests/dashboard/legend_selection.rs`: proves a selected transfer category keeps its rows regardless of *Include transfers*. Failed before the fix exactly as briefed (`legend_selection` became `None` after toggling off); passes after. No date-range widening was needed — the November seed dates sit in the default range as of 2026-12-02.
+## Follow-ups
+- While the flag is off, the drill into Transfers is still dropped by the revalidation (the empty child chart), so the legend returns to the top level and shows no highlighted Transfers chip even though the selection (and the table filter) survive. The packet only required keeping the selection alive; making the legend *display* it while excluded would be a broader change.
+- T3's reported gate-redness from date-dependent import tests did not reproduce today; the gate is fully green.

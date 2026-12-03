@@ -43,15 +43,16 @@ pub mod settings;
 
 pub mod transfers;
 pub use transfers::{
-    PairingSummary, TransferCandidate, TransferReview, list_transfer_reviews,
-    resolve_transfer_review, run_transfer_pairing, unpair_transaction,
+    PairingSummary, TransferCandidate, TransferPair, TransferReview, list_transfer_reviews,
+    list_transfers, resolve_transfer_review, run_transfer_pairing, unpair_transaction,
 };
 
 pub mod views;
 pub use views::{
     CategorySpend, FilterSql, MonthlySummary, MonthlySummaryRow, TxSort, TxSortColumn,
     TxTableFilter, ViewFilter, ViewNarrow, count_transactions_filtered, dashboard,
-    list_transactions_filtered, list_transactions_page, monthly_summary, spend_by_category,
+    list_category_transactions, list_transactions_filtered, list_transactions_page,
+    monthly_summary, spend_by_category,
 };
 
 #[cfg(feature = "dev-seed")]

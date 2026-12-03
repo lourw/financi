@@ -20,6 +20,7 @@ mod long_names;
 mod new_category;
 mod rule_preview;
 mod rules_list;
+mod transactions;
 mod tree;
 /// 3.59: pick `child` in the Delete form's reassign picker. The grouped
 /// items carry the sub-category id as their value, so the pick is by

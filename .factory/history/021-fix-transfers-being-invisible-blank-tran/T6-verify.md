@@ -1,0 +1,11 @@
+Verdict: PASS
+
+## AC check
+- AC4 (Categories-page half, T6's packet): ✅ `categories_detail_lists_transactions` selects the parent and asserts the region paints under Rules with the parent's + child's non-hidden rows (Date/Merchant/Account/Amount fields checked, newest-first, `cat:txn-row:<id>` selectors), the hidden row (seeded newest, so a leak would displace rows[0]) and an outside row never paint; selecting the child leaves only its row. `categories_detail_omits_the_transactions_region_when_empty` proves the region is omitted entirely when empty. The dashboard half of AC4 belongs to earlier T-tasks, untouched here.
+- AC5: ✅ in-scope part. No sidebar code touched in the T6 range (`git diff 3c29de4..6a6927e`); the *Transfers* doc section stands from earlier tasks; *Categories* (docs/ui-conventions.md:463-469) now matches the implementation exactly (columns/widths, newest-first, 200 cap, hidden excluded, reload-on-refresh, omit-when-empty).
+
+Test quality: real behavior, not tautological — negative paints, ordering, len, and field-level asserts. The fix-round test `categories_detail_transactions_refresh_after_a_hide` reproduces the original finding (hide while away → `Changed(TX)` → return) and would fail without the `apply` reload at mod.rs:288-290. Loader is a faithful clone of the Rules matches-panel pattern (keyed `cat_txns:{id}` supersedes, `selected_category != Some(id)` guard drops stale answers, items built once, row ids index the rows vec); `reset_after_restore` drops the mirror. Focused `factory test` PASS; full gate (fmt/clippy/test) PASS.
+
+## Findings
+- [nit] `crates/financi/src/ui/categories/mod.rs:283`: the comment cites `RulesPage::apply` as reloading the matches panel on refresh, but `load_rule_matches` is only called on focus change (rules/list.rs:364). The reload-on-refresh behavior itself is the intended fix; only the cited precedent is inaccurate. Fix: reword the comment.
+- [nit] Cumulative T6 non-test growth is ~196 lines vs the ~150 budget (mod.rs 86, render.rs 88, widgets.rs 8, ui/mod.rs 6, docs 8). The `DataList::with_items` addition is justified by the packet's Rc-caching requirement and the fix commit itself is 92 lines; reporting the overflow per the packet's instruction rather than treating it as a violation.

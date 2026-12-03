@@ -24,7 +24,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{Datelike, NaiveDate};
-use rusqlite::{Connection, ToSql, params_from_iter};
+use rusqlite::{Connection, ToSql, params, params_from_iter};
 
 use crate::Result;
 use crate::import::TransactionRow;
@@ -181,7 +181,24 @@ impl FilterSql {
             fs.push_sql(")");
         }
         if !filter.include_transfers {
-            fs.push_sql(" AND COALESCE(c.kind, 'expense') <> 'transfer'");
+            // 21 T3: excluding transfers never excludes a *selected*
+            // transfer category: picking Transfers (or one of its children)
+            // in the table implies showing transfers, whatever the shared
+            // toggle says. The `sel` lookup is on the selected id only, so
+            // the aggregate queries (which pass no table) keep excluding.
+            match table.and_then(|t| t.category_id) {
+                None => fs.push_sql(" AND COALESCE(c.kind, 'expense') <> 'transfer'"),
+                Some(cat) => {
+                    let a = fs.push_arg(Box::new(cat));
+                    fs.push_sql(&format!(
+                        " AND (COALESCE(c.kind, 'expense') <> 'transfer' \
+                           OR EXISTS (SELECT 1 FROM categories sel \
+                                        LEFT JOIN categories sp ON sp.id = sel.parent_id \
+                                       WHERE sel.id = {a} \
+                                         AND (sel.kind = 'transfer' OR sp.kind = 'transfer')))"
+                    ));
+                }
+            }
         }
         if narrow.uncategorized_only {
             fs.push_sql(" AND t.category_id IS NULL");
@@ -327,22 +344,27 @@ pub fn list_transactions_page(
     }
 
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params_from_iter(fs.args), |r| {
-        Ok(TransactionRow {
-            id: r.get(0)?,
-            account: r.get(1)?,
-            posted_date: r.get(2)?,
-            description: r.get(3)?,
-            merchant: r.get(4)?,
-            category: r.get(5)?,
-            amount_cents: r.get(6)?,
-            category_id: r.get(7)?,
-            hidden: r.get(8)?,
-            transfer_pair_id: r.get(9)?,
-            category_locked: r.get(10)?,
-        })
-    })?;
+    let rows = stmt.query_map(params_from_iter(fs.args), tx_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Maps one row of the shared table `SELECT` — the eleven columns starting
+/// `t.id, i.name || ' · ' || a.name, …` used by [`list_transactions_page`]
+/// and [`list_category_transactions`] — onto a [`TransactionRow`].
+fn tx_row(r: &rusqlite::Row<'_>) -> std::result::Result<TransactionRow, rusqlite::Error> {
+    Ok(TransactionRow {
+        id: r.get(0)?,
+        account: r.get(1)?,
+        posted_date: r.get(2)?,
+        description: r.get(3)?,
+        merchant: r.get(4)?,
+        category: r.get(5)?,
+        amount_cents: r.get(6)?,
+        category_id: r.get(7)?,
+        hidden: r.get(8)?,
+        transfer_pair_id: r.get(9)?,
+        category_locked: r.get(10)?,
+    })
 }
 
 /// The number of rows [`list_transactions_filtered`] would return for the
@@ -373,6 +395,39 @@ pub fn count_transactions_filtered(
     let sql = format!("SELECT COUNT(*){joins} WHERE 1 = 1{}", fs.sql);
     let mut stmt = conn.prepare(&sql)?;
     Ok(stmt.query_row(params_from_iter(fs.args), |r| r.get(0))?)
+}
+
+/// One category's transactions for the Categories page detail (21 T5):
+/// every *non-hidden* row of the category *and its children* — a parent id
+/// matches its children's rows exactly as the dashboard table's selection
+/// does — across all dates, accounts and kinds (transfers included: the
+/// detail lists what the category holds). Newest first (`posted_date DESC`,
+/// tie-break `id DESC`) and capped at `limit`, so a huge category never
+/// loads the whole table. Same row shape as the dashboard table via
+/// [`tx_row`].
+pub fn list_category_transactions(
+    conn: &Connection,
+    category_id: i64,
+    limit: i64,
+) -> Result<Vec<TransactionRow>> {
+    // Same SELECT and joins as `list_transactions_page`; the half-open
+    // category match is the `(t.category_id = ? OR c.parent_id = ?)`
+    // condition `FilterSql` applies for a table selection, and with no
+    // date, account or search conditions there is nothing else to build.
+    let mut stmt = conn.prepare(
+        "SELECT t.id, i.name || ' · ' || a.name, t.posted_date, t.description_raw, t.merchant,
+                c.name, t.amount_cents, t.category_id, t.hidden, t.transfer_pair_id,
+                t.category_locked
+           FROM transactions t
+           CROSS JOIN accounts a ON a.id = t.account_id
+           CROSS JOIN institutions i ON i.id = a.institution_id
+           LEFT JOIN categories c ON c.id = t.category_id
+          WHERE t.hidden = 0 AND (t.category_id = ?1 OR c.parent_id = ?1)
+          ORDER BY t.posted_date DESC, t.id DESC
+          LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(params![category_id, limit], tx_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// One row of [`spend_by_category`]: a parent category (or the
@@ -2732,6 +2787,121 @@ mod tests {
             named(&summary, "Food").total,
             130_000,
             "the grid is not month-narrowed"
+        );
+    }
+
+    #[test]
+    fn selecting_a_transfer_category_overrides_the_exclusion() {
+        let conn = open_in_memory().unwrap();
+        let acc = account(&conn, "simplii");
+        let imp = seed_import(&conn, acc);
+        let tparent = create_parent(&conn, "WeTransfer", CategoryKind::Transfer).unwrap();
+        let tchild = create_child(&conn, tparent, "Legs").unwrap();
+        let food = create_parent(&conn, "Food", CategoryKind::Expense).unwrap();
+        let groceries = create_child(&conn, food, "Groceries").unwrap();
+        let out = add_txn(&conn, acc, imp, "2026-11-02", -5_000, Some(tchild));
+        let _ = add_txn(&conn, acc, imp, "2026-11-03", -1_500, Some(groceries));
+
+        let filter = range("2026-01-01", "2026-12-31", &[], false);
+        let table = TxTableFilter {
+            narrow: ViewNarrow::default(),
+            category_id: Some(tchild),
+            month: None,
+            sort: TxSort::default(),
+        };
+        let rows = list_transactions_filtered(&conn, &filter, &table).unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.id).collect::<Vec<_>>(),
+            vec![out],
+            "a selected transfer child shows its legs with Include transfers off"
+        );
+        assert_eq!(
+            count_transactions_filtered(&conn, &filter, &table).unwrap(),
+            1,
+            "the count agrees with the rows"
+        );
+
+        // A selected transfer *parent* matches its children's rows too.
+        let table = TxTableFilter {
+            category_id: Some(tparent),
+            ..table
+        };
+        let rows = list_transactions_filtered(&conn, &filter, &table).unwrap();
+        assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), vec![out]);
+
+        // Without a category selection the exclusion still stands, and an
+        // expense selection never pulls transfers in.
+        let table = TxTableFilter {
+            category_id: None,
+            ..table
+        };
+        let rows = list_transactions_filtered(&conn, &filter, &table).unwrap();
+        assert!(rows.iter().all(|r| r.id != out));
+        let table = TxTableFilter {
+            category_id: Some(groceries),
+            ..table
+        };
+        let rows = list_transactions_filtered(&conn, &filter, &table).unwrap();
+        assert!(rows.iter().all(|r| r.id != out));
+    }
+
+    #[test]
+    fn category_transactions_includes_children_and_skips_hidden() {
+        let conn = open_in_memory().unwrap();
+        let acc = account(&conn, "simplii");
+        let imp = seed_import(&conn, acc);
+        let food = create_parent(&conn, "Food", CategoryKind::Expense).unwrap();
+        let groceries = create_child(&conn, food, "Groceries").unwrap();
+        let rent = create_parent(&conn, "Rent", CategoryKind::Expense).unwrap();
+
+        let own = add_txn(&conn, acc, imp, "2026-11-01", -1_000, Some(food));
+        let child = add_txn(&conn, acc, imp, "2026-11-02", -2_000, Some(groceries));
+        let hidden = add_txn(&conn, acc, imp, "2026-11-03", -3_000, Some(groceries));
+        set_hidden(&conn, hidden, true).unwrap();
+        let _ = add_txn(&conn, acc, imp, "2026-11-04", -900, Some(rent));
+        let _ = add_txn(&conn, acc, imp, "2026-11-05", -800, None);
+
+        // A parent selection lists its own and its children's rows, and
+        // never another category's or an uncategorized one; hidden rows
+        // are excluded.
+        let rows = list_category_transactions(&conn, food, 100).unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.id).collect::<Vec<_>>(),
+            vec![child, own],
+            "parent lists its own and its child's non-hidden rows"
+        );
+
+        // A child selection lists only that child's rows.
+        let rows = list_category_transactions(&conn, groceries, 100).unwrap();
+        assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), vec![child]);
+    }
+
+    #[test]
+    fn category_transactions_orders_newest_first_and_caps_at_limit() {
+        let conn = open_in_memory().unwrap();
+        let acc = account(&conn, "simplii");
+        let imp = seed_import(&conn, acc);
+        let parent = create_parent(&conn, "Food", CategoryKind::Expense).unwrap();
+        let child = create_child(&conn, parent, "Groceries").unwrap();
+
+        let old = add_txn(&conn, acc, imp, "2026-01-01", -100, Some(parent));
+        let mid_newer = add_txn(&conn, acc, imp, "2026-06-01", -200, Some(child));
+        // Same date on both rows: the later id (later import) sorts first.
+        let tie_older = add_txn(&conn, acc, imp, "2026-11-02", -300, Some(child));
+        let tie_newer = add_txn(&conn, acc, imp, "2026-11-02", -400, Some(parent));
+
+        let rows = list_category_transactions(&conn, parent, 100).unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.id).collect::<Vec<_>>(),
+            vec![tie_newer, tie_older, mid_newer, old],
+            "posted_date DESC, then id DESC"
+        );
+
+        // The cap keeps the newest rows.
+        let rows = list_category_transactions(&conn, parent, 2).unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.id).collect::<Vec<_>>(),
+            vec![tie_newer, tie_older]
         );
     }
 }

@@ -1,0 +1,38 @@
+[
+  {
+    "name": "setup",
+    "cmd": "cargo fetch --quiet",
+    "ord": 0,
+    "known_failing": false
+  },
+  {
+    "name": "format",
+    "cmd": "cargo fmt --all --check",
+    "ord": 1,
+    "known_failing": false
+  },
+  {
+    "name": "lint",
+    "cmd": "cargo clippy --workspace --all-targets --features financi-db/dev-seed --quiet -- -D warnings",
+    "ord": 2,
+    "known_failing": false
+  },
+  {
+    "name": "test",
+    "cmd": "cargo test --workspace --features financi-db/dev-seed --quiet",
+    "ord": 4,
+    "known_failing": false
+  },
+  {
+    "name": "test_focused",
+    "cmd": "scripts/test-focused.sh {}",
+    "ord": 5,
+    "known_failing": false
+  },
+  {
+    "name": "env:CARGO_TARGET_DIR",
+    "cmd": "{cache}/target-{slot}",
+    "ord": 50,
+    "known_failing": false
+  }
+]

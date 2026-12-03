@@ -9,11 +9,13 @@ use crate::ui::page::{Cancel, PageEntity, PageEvent, watch_catalog};
 use crate::ui::widgets::*;
 
 /// The Transfers page (3.74 state, 3.79 entity): the open transfer reviews
-/// left behind by pairing. The sidebar pill counts them (from the
-/// `Catalog` snapshot, so a hidden page's mirror being stale is fine); the
-/// page lists each with its candidates. 3.89: the list is a shared
-/// [`DataList`] — one collapsible group per review — so the page also
-/// remembers which groups are collapsed and the list's scroll position.
+/// left behind by pairing, and (21 T2) the transfers themselves. The
+/// sidebar pill counts the reviews (from the `Catalog` snapshot, so a
+/// hidden page's mirror being stale is fine); the page lists each review
+/// with its candidates, then every paired transfer and unpaired transfer
+/// row. 3.89: the list is a shared [`DataList`] — one collapsible group
+/// per review — so the page also remembers which groups are collapsed and
+/// the list's scroll position.
 pub(super) struct TransfersPage {
     db: DbWorker,
     /// The shared data model (3.78); `apply` reads the review list off its
@@ -31,10 +33,15 @@ pub(super) struct TransfersPage {
     _catalog: Subscription,
     // -- State (3.74).
     pub(super) transfer_reviews: Vec<TransferReview>,
+    /// 21 T2: the transfers list — paired transfers and unpaired
+    /// transfer rows, newest first (the catalog's `list_transfers`).
+    pub(super) transfers: Vec<TransferPair>,
     /// Review ids whose candidate rows are hidden (3.89).
     collapsed: HashSet<i64>,
     /// Keeps the list's scroll position across re-renders (3.89).
     pub(super) scroll: VirtualListScrollHandle,
+    /// 21 T2: the transfers list's own handle (one per list).
+    pairs_scroll: VirtualListScrollHandle,
 }
 
 impl EventEmitter<PageEvent> for TransfersPage {}
@@ -65,7 +72,9 @@ impl PageEntity for TransfersPage {
     }
 
     fn apply(&mut self, cx: &mut Context<Self>) {
-        self.transfer_reviews = self.catalog.read(cx).snap.reviews.clone();
+        let snap = &self.catalog.read(cx).snap;
+        self.transfer_reviews = snap.reviews.clone();
+        self.transfers = snap.transfers.clone();
     }
 }
 
@@ -89,8 +98,10 @@ impl TransfersPage {
             focus_pending: false,
             _catalog,
             transfer_reviews: Vec::new(),
+            transfers: Vec::new(),
             collapsed: HashSet::new(),
             scroll: VirtualListScrollHandle::new(),
+            pairs_scroll: VirtualListScrollHandle::new(),
         }
     }
 
@@ -205,6 +216,216 @@ impl TransfersPage {
             error,
         });
     }
+
+    /// The reviews section (4.2, unchanged by 21 T2): one [`DataList`] —
+    /// a collapsible group header per open review over the review's
+    /// candidate rows, each with a hover-revealed *Pair* button and a
+    /// *Not a transfer* action on the header.
+    fn reviews_section(
+        &mut self,
+        reviews: Vec<TransferReview>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // One flat candidate list for the row cells and actions to
+        // index, and the list's lines: a group header per review
+        // followed by its candidates unless the group is collapsed.
+        let mut candidates: Vec<(i64, TransferCandidate)> = Vec::new();
+        let mut items: Vec<DataItem> = Vec::new();
+        for r in &reviews {
+            let txn = r.transaction_id;
+            let collapsed = self.collapsed.contains(&txn);
+            items.push(DataItem::Group {
+                id: txn,
+                collapsed,
+                name: r.description.clone().into(),
+                count: Some(flow::count(r.candidates.len() as i64).into()),
+                selector: format!("transfers:review:{txn}"),
+            });
+            for c in &r.candidates {
+                candidates.push((txn, c.clone()));
+                if !collapsed {
+                    items.push(DataItem::Row {
+                        id: candidates.len() - 1,
+                        selected: false,
+                        selector: format!("transfers:candidate:{txn}:{}", c.id),
+                    });
+                }
+            }
+        }
+        // Amounts per group, for the header's trailing amount.
+        let review_amounts: Vec<(i64, i64)> = reviews
+            .iter()
+            .map(|r| (r.transaction_id, r.amount_cents))
+            .collect();
+        let columns = vec![
+            DataCol::new("Date", Col::Fixed(110.), ColAlign::Left),
+            DataCol::new("Account", Col::Fixed(200.), ColAlign::Left),
+            DataCol::new("Description", Col::Flex, ColAlign::Left),
+            DataCol::new("Amount", Col::Fixed(120.), ColAlign::Right),
+        ];
+        let candidates = Rc::new(candidates);
+        let review_amounts = Rc::new(review_amounts);
+        let list = DataList::new(cx.entity(), columns, items)
+            .cells({
+                let candidates = candidates.clone();
+                move |_, item, _measuring, _, _| match item {
+                    DataItem::Row { id, .. } => {
+                        let c = &candidates[*id].1;
+                        vec![
+                            div().child(c.posted_date.clone()).into_any_element().into(),
+                            // Account and description are text cells:
+                            // the list ellipsizes them and attaches
+                            // the full-text tooltip (3.89 review).
+                            ListCell::text(c.account.clone()),
+                            ListCell::text(c.description.clone()),
+                            div()
+                                .child(flow::money(c.amount_cents))
+                                .into_any_element()
+                                .into(),
+                        ]
+                    }
+                    DataItem::Group { id, .. } => {
+                        let amount = review_amounts
+                            .iter()
+                            .find(|(t, _)| *t == *id)
+                            .map(|(_, a)| *a)
+                            .unwrap_or(0);
+                        vec![div().child(flow::money(amount)).into_any_element().into()]
+                    }
+                }
+            })
+            .scroll(self.scroll.clone())
+            .heading_selectors("transfers")
+            .selector("transfers:list")
+            .toggle(|this, id, window, cx| this.toggle_review(id, window, cx))
+            .actions(120., {
+                let candidates = candidates.clone();
+                move |_, item, _, cx| match item {
+                    DataItem::Row { id, .. } => {
+                        let txn = candidates[*id].0;
+                        let cand = candidates[*id].1.id;
+                        vec![
+                            Button::new(SharedString::from(format!("pair-{txn}-{cand}")))
+                                .label("Pair")
+                                .xsmall()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.pair_transfer(txn, cand, window, cx);
+                                }))
+                                .into_any_element(),
+                        ]
+                    }
+                    DataItem::Group { id, .. } => {
+                        let txn = *id;
+                        vec![
+                            Button::new(SharedString::from(format!("not-transfer-{txn}")))
+                                .label("Not a transfer")
+                                .ghost()
+                                .xsmall()
+                                .tooltip("Never offer this row for pairing")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.mark_not_transfer(txn, window, cx);
+                                }))
+                                .into_any_element(),
+                        ]
+                    }
+                }
+            });
+        panel(cx, false).child(list).into_any_element()
+    }
+
+    /// 21 T2: the transfers section — every paired transfer (one row,
+    /// legs out → in) and every unpaired transfer row, newest first,
+    /// each pair with a hover-revealed *Unpair* action
+    /// ([`Self::unpair_row`]).
+    fn pairs_section(&mut self, pairs: Vec<TransferPair>, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let items: Vec<DataItem> = pairs
+            .iter()
+            .enumerate()
+            .map(|(ix, p)| DataItem::Row {
+                id: ix,
+                selected: false,
+                selector: format!("transfers:pair:{}", p.out_id),
+            })
+            .collect();
+        let columns = vec![
+            DataCol::new("Date", Col::Fixed(110.), ColAlign::Left),
+            DataCol::new("From → To", Col::Flex, ColAlign::Left),
+            DataCol::new("Amount", Col::Fixed(120.), ColAlign::Right),
+            DataCol::new("Kind", Col::Fixed(140.), ColAlign::Left),
+        ];
+        let pairs = Rc::new(pairs);
+        let count = pairs.len();
+        let list = DataList::new(cx.entity(), columns, items)
+            .cells({
+                let pairs = pairs.clone();
+                move |_, item, _measuring, _, _| match item {
+                    DataItem::Row { id, .. } => {
+                        let p = &pairs[*id];
+                        // An unpaired row shows its own account only.
+                        let route = match &p.to_account {
+                            Some(to) => format!("{} → {}", p.from_account, to),
+                            None => p.from_account.clone(),
+                        };
+                        vec![
+                            div().child(p.date.clone()).into_any_element().into(),
+                            // Text cells: ellipsized with the full-text
+                            // tooltip (3.89).
+                            ListCell::text(route),
+                            div()
+                                .child(flow::money(p.amount_cents))
+                                .into_any_element()
+                                .into(),
+                            ListCell::text(p.kind.clone()),
+                        ]
+                    }
+                    DataItem::Group { .. } => Vec::new(),
+                }
+            })
+            .scroll(self.pairs_scroll.clone())
+            .heading_selectors("transfers-pairs")
+            .selector("transfers:pairs")
+            .actions(40., {
+                let pairs = pairs.clone();
+                move |_, item, _, cx| match item {
+                    DataItem::Row { id, .. } => {
+                        // Only a pair has a link to break; an unpaired
+                        // row offers nothing.
+                        if pairs[*id].in_id.is_none() {
+                            return Vec::new();
+                        }
+                        let out = pairs[*id].out_id;
+                        vec![
+                            row_action_button(
+                                SharedString::from(format!("transfers-unpair-{out}")),
+                                IconName::X,
+                                "Unpair",
+                            )
+                            .debug_selector(move || format!("transfers:unpair:{out}"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.unpair_row(out, window, cx);
+                            }))
+                            .into_any_element(),
+                        ]
+                    }
+                    DataItem::Group { .. } => Vec::new(),
+                }
+            });
+        panel(cx, false)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .px_3()
+                    .pt_2()
+                    .pb_1()
+                    .text_sm()
+                    .text_color(muted)
+                    .debug_selector(|| "transfers:pairs-heading".to_string())
+                    .child(format!("Transfers · {}", flow::count(count as i64))),
+            )
+            .child(list)
+            .into_any_element()
+    }
 }
 
 impl Render for TransfersPage {
@@ -225,124 +446,39 @@ impl Render for TransfersPage {
         }
         let muted = cx.theme().muted_foreground;
         let reviews = self.transfer_reviews.clone();
-        let body: AnyElement = if reviews.is_empty() {
+        let pairs = self.transfers.clone();
+        let body: AnyElement = if reviews.is_empty() && pairs.is_empty() {
+            // 21 T2: the page lists transfers too, so the empty state
+            // appears only when there is nothing in either section.
             panel(cx, false)
                 .child(
                     div()
+                        .debug_selector(|| "transfers:empty".to_string())
                         .flex_1()
                         .flex()
                         .items_center()
                         .justify_center()
                         .text_color(muted)
-                        .child("No transfer reviews yet."),
+                        .child("No transfers yet."),
                 )
                 .into_any_element()
         } else {
-            // One flat candidate list for the row cells and actions to
-            // index, and the list's lines: a group header per review
-            // followed by its candidates unless the group is collapsed.
-            let mut candidates: Vec<(i64, TransferCandidate)> = Vec::new();
-            let mut items: Vec<DataItem> = Vec::new();
-            for r in &reviews {
-                let txn = r.transaction_id;
-                let collapsed = self.collapsed.contains(&txn);
-                items.push(DataItem::Group {
-                    id: txn,
-                    collapsed,
-                    name: r.description.clone().into(),
-                    count: Some(flow::count(r.candidates.len() as i64).into()),
-                    selector: format!("transfers:review:{txn}"),
-                });
-                for c in &r.candidates {
-                    candidates.push((txn, c.clone()));
-                    if !collapsed {
-                        items.push(DataItem::Row {
-                            id: candidates.len() - 1,
-                            selected: false,
-                            selector: format!("transfers:candidate:{txn}:{}", c.id),
-                        });
-                    }
-                }
+            // 21 T2: the open reviews first (unchanged), then the
+            // transfers list; `panel` fills its share, so the two
+            // sections split the page when both show.
+            let mut sections: Vec<AnyElement> = Vec::new();
+            if !reviews.is_empty() {
+                sections.push(self.reviews_section(reviews, cx));
             }
-            // Amounts per group, for the header's trailing amount.
-            let review_amounts: Vec<(i64, i64)> = reviews
-                .iter()
-                .map(|r| (r.transaction_id, r.amount_cents))
-                .collect();
-            let columns = vec![
-                DataCol::new("Date", Col::Fixed(110.), ColAlign::Left),
-                DataCol::new("Account", Col::Fixed(200.), ColAlign::Left),
-                DataCol::new("Description", Col::Flex, ColAlign::Left),
-                DataCol::new("Amount", Col::Fixed(120.), ColAlign::Right),
-            ];
-            let candidates = Rc::new(candidates);
-            let review_amounts = Rc::new(review_amounts);
-            let list = DataList::new(cx.entity(), columns, items)
-                .cells({
-                    let candidates = candidates.clone();
-                    move |_, item, _measuring, _, _| match item {
-                        DataItem::Row { id, .. } => {
-                            let c = &candidates[*id].1;
-                            vec![
-                                div().child(c.posted_date.clone()).into_any_element().into(),
-                                // Account and description are text cells:
-                                // the list ellipsizes them and attaches
-                                // the full-text tooltip (3.89 review).
-                                ListCell::text(c.account.clone()),
-                                ListCell::text(c.description.clone()),
-                                div()
-                                    .child(flow::money(c.amount_cents))
-                                    .into_any_element()
-                                    .into(),
-                            ]
-                        }
-                        DataItem::Group { id, .. } => {
-                            let amount = review_amounts
-                                .iter()
-                                .find(|(t, _)| *t == *id)
-                                .map(|(_, a)| *a)
-                                .unwrap_or(0);
-                            vec![div().child(flow::money(amount)).into_any_element().into()]
-                        }
-                    }
-                })
-                .scroll(self.scroll.clone())
-                .heading_selectors("transfers")
-                .selector("transfers:list")
-                .toggle(|this, id, window, cx| this.toggle_review(id, window, cx))
-                .actions(120., {
-                    let candidates = candidates.clone();
-                    move |_, item, _, cx| match item {
-                        DataItem::Row { id, .. } => {
-                            let txn = candidates[*id].0;
-                            let cand = candidates[*id].1.id;
-                            vec![
-                                Button::new(SharedString::from(format!("pair-{txn}-{cand}")))
-                                    .label("Pair")
-                                    .xsmall()
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.pair_transfer(txn, cand, window, cx);
-                                    }))
-                                    .into_any_element(),
-                            ]
-                        }
-                        DataItem::Group { id, .. } => {
-                            let txn = *id;
-                            vec![
-                                Button::new(SharedString::from(format!("not-transfer-{txn}")))
-                                    .label("Not a transfer")
-                                    .ghost()
-                                    .xsmall()
-                                    .tooltip("Never offer this row for pairing")
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.mark_not_transfer(txn, window, cx);
-                                    }))
-                                    .into_any_element(),
-                            ]
-                        }
-                    }
-                });
-            panel(cx, false).child(list).into_any_element()
+            if !pairs.is_empty() {
+                sections.push(self.pairs_section(pairs, cx));
+            }
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .gap_3()
+                .children(sections)
+                .into_any_element()
         };
         // 3.79: the page's own key context, so Escape is *this* page's
         // Cancel (`ui::init` binds it per context); the root takes focus

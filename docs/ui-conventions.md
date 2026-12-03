@@ -465,6 +465,14 @@ headings toggle the sort (Uses descending with pattern as tie-break, or
 pattern ascending; the active one carries a ↓ marker) and the Uses
 heading's tooltip reads "Transactions this rule categorizes". A focused
 rule's transactions show under the list (see **Rules**, 3.52).
+Under Rules a Transactions region (heading-less `DataList` under a
+`border_t_1` divider) lists the selected category's and its
+subcategories' transactions: Date (110 px, `YYYY-MM-DD`), Merchant
+(flex, ellipsized), Account (140 px, muted, "Institution · Account")
+and Amount (right, 110 px) — newest first, capped at 200 rows, hidden
+rows excluded; it reloads with every data refresh like the Rules
+matches panel (rows stay on screen until the answer lands); the region
+is omitted entirely when there is nothing to list (no empty-state row).
 
 **Rules.** `PageHeader` ("N rules · M unused", **New rule** opening the
 add-rule row in place). `FilterRow`: Search ("Search rules or
@@ -495,8 +503,14 @@ clears the focus; the editor keeps it, and saving or any refresh reloads
 the panel while focused; deleting a focused rule closes it. Escape
 unwinds one level at a time: editor → armed Delete → focus → ticked rows.
 
-**Transfers.** Open transfer reviews, each row with its candidates and
-"Not a transfer".
+**Transfers.** Open transfer reviews first, each row with its candidates and
+"Not a transfer"; then a "Transfers" list — every paired transfer once (legs
+"From → To") and every unpaired transfer row, newest first: Date (110 px),
+From → To (`Institution · account` each side, ellipsized), Amount (right,
+120 px) and Kind — each pair with a hover-revealed Unpair
+`row_action_button` (tooltip "Unpair"). The sidebar pill counts only open
+reviews; the empty state reads "No transfers yet." and appears only when
+both sections are empty.
 
 **Imports.** `PageHeader` actions: **Import CSV** (primary), **Undo**
 (two-click, newest import, disabled with no history), **Export**,

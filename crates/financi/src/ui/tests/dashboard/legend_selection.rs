@@ -120,4 +120,70 @@ fn the_uncategorized_toggle_and_a_category_selection_are_exclusive(cx: &mut Test
     });
 }
 
+/// 21 T4: a Transfers legend selection survives "Include transfers"
+/// turning off — the table's SQL override keeps listing the category's
+/// legs while the flag hides transfers everywhere else.
+#[gpui::test]
+fn selecting_transfers_filters_table_without_include_transfers(cx: &mut TestAppContext) {
+    use crate::ui::tests::transfers::seed_paired_transfers_and_card_payment;
+    let mut seeded = None;
+    let (handle, shell) = open_shell(cx, |c| {
+        seeded = Some(seed_paired_transfers_and_card_payment(c))
+    });
+    let (out, into, pay_out, pay_in) = seeded.unwrap();
+    let mut legs = vec![out, into, pay_out, pay_in];
+    legs.sort();
+    let table_ids = |cx: &App| -> Vec<i64> {
+        let mut ids: Vec<i64> = table_rows(&shell, cx).iter().map(|r| r.id).collect();
+        ids.sort();
+        ids
+    };
+
+    // "Include transfers" is off by default: none of the four legs show.
+    wait_idle(cx, &shell);
+    cx.update(|cx| {
+        assert!(
+            !dash(cx, &shell).read(cx).filter.include_transfers,
+            "default off"
+        );
+        assert!(table_rows(&shell, cx).is_empty(), "legs hidden by default");
+    });
+
+    // With the flag on, the legend offers Transfers; select the parent.
+    with_window(cx, handle, |window, cx| {
+        dash(cx, &shell).update(cx, |d, cx| d.set_include_transfers(true, window, cx));
+    });
+    wait_until(cx, "legs show with the flag on", |cx| {
+        dash(cx, &shell).read(cx).row_count == 4
+            && dash(cx, &shell)
+                .read(cx)
+                .chart_rows
+                .iter()
+                .any(|r| r.name == "Transfers")
+    });
+    let transfers = cx.update(|cx| top_category_id(&shell, cx, "Transfers"));
+    click_chart_legend(cx, handle, &shell, Some(transfers));
+    wait_until(cx, "the table narrows to the four legs", |cx| {
+        dash(cx, &shell).read(cx).filter.legend_selection
+            == Some(LegendSelection::Category(transfers))
+            && table_ids(cx) == legs
+    });
+
+    // Turning the flag off must not drop the transfer-kind selection:
+    // the same four rows stay (the DB-side override is tested in
+    // `financi-db`; this is the dashboard half).
+    with_window(cx, handle, |window, cx| {
+        dash(cx, &shell).update(cx, |d, cx| d.set_include_transfers(false, window, cx));
+    });
+    wait_idle(cx, &shell);
+    cx.update(|cx| {
+        assert_eq!(
+            dash(cx, &shell).read(cx).filter.legend_selection,
+            Some(LegendSelection::Category(transfers)),
+            "the transfer selection stays selected with the flag off"
+        );
+        assert_eq!(table_ids(cx), legs, "the same four legs remain");
+    });
+}
+
 // ------------------------------------------------------- 3.6 monthly summary

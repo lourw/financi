@@ -23,6 +23,23 @@ fn shell_starts_on_the_default_last_three_months(cx: &mut TestAppContext) {
     assert_eq!(db_setting(cx, &shell, UI_DATE_RANGE), None);
 }
 
+/// 21 T5 (date-rot fix): the suite's numbers — the 67-row import waits,
+/// the hard-coded `2026-09`–`2026-11` month grids — hold only while the
+/// default Last-3-months range covers the whole demo fixture (1 Sep –
+/// 13 Oct 2026). The pinned test clock keeps that true every day of the
+/// year; assert the invariant here so its loss is this one line instead
+/// of 34 import timeouts.
+#[gpui::test]
+fn the_test_clock_keeps_the_default_range_over_the_fixture(_cx: &mut TestAppContext) {
+    let (from, to) = preset_range(DatePreset::Last3Months, DashboardState::today());
+    assert!(
+        from <= NaiveDate::from_ymd_opt(2026, 9, 1).unwrap()
+            && to >= NaiveDate::from_ymd_opt(2026, 10, 13).unwrap(),
+        "the default range must cover the demo fixture (1 Sep – 13 Oct 2026), \
+         got {from} .. {to}"
+    );
+}
+
 #[gpui::test]
 fn choosing_a_preset_updates_the_filter_and_persists(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |_| {});

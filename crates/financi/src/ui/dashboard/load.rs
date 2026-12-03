@@ -425,6 +425,17 @@ impl DashboardState {
         });
     }
 
+    /// 21 T4: whether `id` is a transfer-kind category — the `Transfers`
+    /// parent or one of its children. The table query skips its transfer
+    /// exclusion for such a selection, so the chart missing a transfer
+    /// row (which aggregates with the flag) must not drop it.
+    fn is_transfer_category(&self, id: i64) -> bool {
+        self.categories
+            .iter()
+            .find(|p| p.id == id || p.children.iter().any(|c| c.id == id))
+            .is_some_and(|p| p.kind == CategoryKind::Transfer)
+    }
+
     /// Apply the dashboard's one load result (3.56), last: the table's
     /// delegate reads the child choices and card-payment category the
     /// shell's `sync_category_choices` set on the last `DataChanged` —
@@ -450,9 +461,15 @@ impl DashboardState {
         }
         let selection_gone = match self.filter.legend_selection {
             Some(LegendSelection::Category(id)) => {
-                // While drilled, the selected parent itself is not among
-                // the child rows — it stays.
-                drilled != Some(id) && !data.chart.iter().any(|r| r.id == Some(id))
+                // 21 T4: a transfer-kind selection stays valid while
+                // "Include transfers" is off — the table's SQL override
+                // keeps listing that category's rows even though the
+                // chart (an aggregate) drops them.
+                !self.is_transfer_category(id)
+                    // While drilled, the selected parent itself is not
+                    // among the child rows — it stays.
+                    && drilled != Some(id)
+                    && !data.chart.iter().any(|r| r.id == Some(id))
             }
             Some(LegendSelection::Uncategorized) => {
                 self.filter.chart_parent.is_none() && !data.chart.iter().any(|r| r.id.is_none())
