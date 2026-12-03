@@ -1,0 +1,233 @@
+{
+  "version": 1,
+  "id": 10,
+  "slug": "review-dashboard-table-chart-and-stacked",
+  "title": "Review dashboard table, chart and stacked panels for render cost",
+  "kind": "perf",
+  "scope": "dashboard",
+  "priority": 2,
+  "status": "merged",
+  "park_reason": "",
+  "base": "42443a787318bd63a5da6e298de802248ad53bea",
+  "created": 1795850105.6140068,
+  "updated": 1796289220.4450886,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Narrow dashboard panel subscriptions to the change bits they render",
+      "covers": "AC1,AC4",
+      "deps": "",
+      "status": "verified",
+      "sha": "efa44d75bad862191de4e567623419b076d70fd6",
+      "note": "T1 masks + bar caches verified green; fixed pre-existing calendar-drift (35 tests) by pinning DashboardState::today() under cfg(test) — gate PASS.",
+      "fixes": 2
+    },
+    {
+      "n": 2,
+      "title": "Spawn table load_more once per page boundary and add a paging perf test",
+      "covers": "AC2,AC3",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "541e535a09e66542b5789051ed68ffceb5de2572",
+      "note": "Delegate-level load-more guards (has_more gate + mirror + spawn counter) stop per-frame task churn; counter test green, perf_table_pages_at_scale added (ignored), full gate PASS.",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 18,
+    "cost_usd": 0,
+    "secs": 29652.729318098,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1795850105.6152802,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1795850105.6535795,
+      "kind": "doc",
+      "msg": "imported plan (2 tasks)"
+    },
+    {
+      "ts": 1795850105.6563215,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1795959060.8610797,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1795959060.8748326,
+      "task": 1,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/dashboard/panels/chart.rs:970-1000` → `crates/financi/src/ui/dashboard/panels/chart.rs:1069-1099`"
+    },
+    {
+      "ts": 1795962722.3556628,
+      "task": 1,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1795965610.6663628,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1795965632.0745506,
+      "task": 1,
+      "kind": "commit",
+      "msg": "d943d152 7 files changed, 358 insertions(+), 13 deletions(-)"
+    },
+    {
+      "ts": 1795967255.1654809,
+      "task": 1,
+      "kind": "task",
+      "msg": "failed: verifier returned no VERDICT block"
+    },
+    {
+      "ts": 1795968267.2823083,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1795968277.3721092,
+      "task": 1,
+      "kind": "commit",
+      "msg": "42443a78"
+    },
+    {
+      "ts": 1795969079.0531476,
+      "task": 1,
+      "kind": "task",
+      "msg": "blocked: still failing after 2 fix rounds: verifier returned no VERDICT block"
+    },
+    {
+      "ts": 1795969079.0595384,
+      "kind": "status",
+      "msg": "parked (T1 still failing after 2 fix rounds: verifier returned no VERDICT block)"
+    },
+    {
+      "ts": 1796013436.306849,
+      "kind": "status",
+      "msg": "ready (unparked)"
+    },
+    {
+      "ts": 1796269583.991525,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1796271656.2318153,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796271675.0238256,
+      "task": 1,
+      "kind": "commit",
+      "msg": "a0a9915f"
+    },
+    {
+      "ts": 1796274519.0146737,
+      "task": 1,
+      "kind": "task",
+      "msg": "failed: verifier returned no VERDICT block"
+    },
+    {
+      "ts": 1796277613.052848,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796277646.360608,
+      "task": 1,
+      "kind": "commit",
+      "msg": "21936167"
+    },
+    {
+      "ts": 1796280272.8751924,
+      "task": 1,
+      "kind": "task",
+      "msg": "failed: verifier returned no VERDICT block"
+    },
+    {
+      "ts": 1796282455.0410314,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796282471.3881369,
+      "task": 1,
+      "kind": "commit",
+      "msg": "efa44d75 1 file changed, 12 insertions(+), 1 deletion(-)"
+    },
+    {
+      "ts": 1796283981.0363846,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796283992.5387616,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796283992.5686283,
+      "task": 2,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/tests/perf.rs:165-242` → `crates/financi/src/ui/tests/perf.rs:167-244`"
+    },
+    {
+      "ts": 1796287537.6882644,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796287557.7379568,
+      "task": 2,
+      "kind": "commit",
+      "msg": "541e535a 5 files changed, 142 insertions(+), 10 deletions(-)"
+    },
+    {
+      "ts": 1796289027.1637275,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796289050.9601855,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796289050.962864,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796289213.1230364,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1796289220.4467287,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

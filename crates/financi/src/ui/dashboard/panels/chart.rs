@@ -201,6 +201,20 @@ pub(in crate::ui) struct PieSlice {
     pub(in crate::ui) color: Hsla,
 }
 
+/// 010: the chart panel's derived bars — the legend rows and the slices
+/// built from them — held against the inputs baked into them: the
+/// [`DashboardState::bars_gen`] the build ran at and the theme colours
+/// it sampled. A cache hit needs only `Rc` clones. Private fields: it
+/// is only ever read and rewritten through
+/// [`DashboardState::chart_bars_cached`].
+pub(in crate::ui::dashboard) struct ChartBarsCache {
+    bars_gen: u64,
+    palette: [Hsla; 12],
+    muted: Hsla,
+    rows: Rc<Vec<ChartRow>>,
+    slices: Rc<Vec<PieSlice>>,
+}
+
 /// The radii of a donut drawn in a box `side` px across: `(inner, outer)`,
 /// the outer one clear of the hover lift, the inner 60 % of it.
 pub(in crate::ui) fn donut_radii(side: f32) -> (f32, f32) {
@@ -565,6 +579,38 @@ impl DashboardState {
         }
         merged
     }
+    /// 010: the legend rows and donut slices, cached against
+    /// [`DashboardState::bars_gen`] and the theme colours they bake in:
+    /// a panel repaint from anything that moved neither (another panel's
+    /// probe, a `MEASURED` beat) reads the cache instead of rebuilding
+    /// both every frame (the 3.85 pattern).
+    pub(in crate::ui) fn chart_bars_cached(
+        &mut self,
+        colors: &HashMap<i64, usize>,
+        palette: [Hsla; 12],
+        muted: Hsla,
+    ) -> (Rc<Vec<ChartRow>>, Rc<Vec<PieSlice>>) {
+        if let Some(cache) = self
+            .chart_bars
+            .as_ref()
+            .filter(|c| c.bars_gen == self.bars_gen && c.palette == palette && c.muted == muted)
+        {
+            return (cache.rows.clone(), cache.slices.clone());
+        }
+        let rows = Rc::new(self.legend_rows(colors, palette, muted));
+        let slices = Rc::new(self.chart_slices(colors, palette, muted));
+        #[cfg(test)]
+        self.chart_bars_built.set(self.chart_bars_built.get() + 1);
+        let out = (rows.clone(), slices.clone());
+        self.chart_bars = Some(ChartBarsCache {
+            bars_gen: self.bars_gen,
+            palette,
+            muted,
+            rows,
+            slices,
+        });
+        out
+    }
     /// The total painted in the donut's hole (3.99): the sum of the
     /// range's (or the drilled parent's) `chart_rows` — the same total
     /// the shares are taken over.
@@ -590,8 +636,9 @@ impl DashboardState {
                 category_palette(theme),
             )
         };
-        let rows = self.legend_rows(&colors, palette, muted);
-        let slices = self.chart_slices(&colors, palette, muted);
+        // 010: the bars are the cached derived data; a repaint with the
+        // inputs where they are reads the cache.
+        let (rows, slices) = self.chart_bars_cached(&colors, palette, muted);
         let selection = self.filter.legend_selection;
         // The `Uncategorized` row is active when the 3.4 checkbox drives the
         // same clause, so the legend never contradicts the toolbar.
@@ -700,7 +747,7 @@ impl DashboardState {
                     )
                     .child(
                         div().absolute().inset_0().child(
-                            PieChart::new(slices.clone())
+                            PieChart::new(slices.as_ref().clone())
                                 .id("category-chart")
                                 .value(|s| s.cents as f32)
                                 .color(|s| s.color)
@@ -1078,11 +1125,23 @@ pub(in crate::ui::dashboard) struct ChartPanel {
     _subs: Subscription,
     /// Dock focus handle (3.100: `Panel`'s `Focusable` bound).
     focus: FocusHandle,
+    /// 010 test hook: how many times this panel has rendered.
+    #[cfg(test)]
+    renders: std::cell::Cell<usize>,
 }
 
 impl ChartPanel {
     pub(super) fn new(state: Entity<DashboardState>, cx: &mut Context<Self>) -> Self {
-        const MASK: DashboardChanges = DashboardChanges::ALL;
+        // 010: the bits this panel paints from — the loaded chart rows
+        // (DATA), the legend/drill selection it dims and highlights
+        // (SELECTION) and the measured plot area (MEASURED). No FILTER:
+        // every write to the filter fields this paint reads
+        // (`uncategorized_only`, `chart_parent`, `legend_selection`)
+        // emits `SELECTION` alongside it, and the rows a filter change
+        // moves arrive with the load's `DATA`.
+        const MASK: DashboardChanges = DashboardChanges::DATA
+            .union(DashboardChanges::SELECTION)
+            .union(DashboardChanges::MEASURED);
         let _subs = cx.subscribe(&state, |_, _, ev: &DashboardEvent, cx| {
             if MASK.intersects(ev.0) {
                 cx.notify();
@@ -1092,12 +1151,21 @@ impl ChartPanel {
             state,
             _subs,
             focus: cx.focus_handle(),
+            #[cfg(test)]
+            renders: std::cell::Cell::new(0),
         }
+    }
+    /// 010 test hook: the render counter.
+    #[cfg(test)]
+    pub(in crate::ui::dashboard) fn renders(&self) -> usize {
+        self.renders.get()
     }
 }
 
 impl Render for ChartPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        self.renders.set(self.renders.get() + 1);
         self.state.update(cx, |state, cx| state.chart_panel(cx))
     }
 }

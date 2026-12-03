@@ -293,6 +293,52 @@ fn after_a_move_filters_drill_down_and_selection_reach_every_panel(cx: &mut Test
     );
 }
 
+/// 010: each panel subscribes only to the change bits it paints from.
+/// A summary-only change (the `SELECTION` bit the summary cell, month
+/// and drill-down write) repaints the panels that paint from it and
+/// leaves the table panel alone; the table repaints for the bits it
+/// *does* read (proven with a `DATA` event through the same door).
+#[gpui::test]
+fn table_panel_ignores_summary_only_changes(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_chart_rows);
+    wait_until(cx, "table loaded", |cx| {
+        dash(cx, &shell).read(cx).row_count == 4
+    });
+    resize_and_draw(cx, handle, 1200., 720.);
+    settle(cx, handle);
+    let (table, chart) = cx.update(|cx| dash(cx, &shell).read(cx).panel_renders(cx));
+    assert!(
+        table > 0 && chart > 0,
+        "the dock has painted the table and chart panels: table {table}, chart {chart}"
+    );
+
+    // A summary-only change: exactly the bit a summary-cell click emits.
+    cx.update(|cx| {
+        dash(cx, &shell).update(cx, |d, cx| d.changed(DashboardChanges::SELECTION, cx));
+    });
+    settle(cx, handle);
+    let (table2, chart2) = cx.update(|cx| dash(cx, &shell).read(cx).panel_renders(cx));
+    assert_eq!(
+        table2, table,
+        "a SELECTION-only change never repaints the table panel"
+    );
+    assert!(
+        chart2 > chart,
+        "the chart panel, which does paint from SELECTION, repaints: {chart} -> {chart2}"
+    );
+
+    // Control through the same door: the bit the table paints from.
+    cx.update(|cx| {
+        dash(cx, &shell).update(cx, |d, cx| d.changed(DashboardChanges::DATA, cx));
+    });
+    settle(cx, handle);
+    let (table3, _) = cx.update(|cx| dash(cx, &shell).read(cx).panel_renders(cx));
+    assert!(
+        table3 > table2,
+        "a DATA change does repaint the table panel: {table2} -> {table3}"
+    );
+}
+
 /// Dropping the Summary title on the Chart panel's right half splits
 /// that frame: Summary lands to Chart's right, side by side, and the
 /// two stay separate frames (no tab group).

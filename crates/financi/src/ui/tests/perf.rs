@@ -222,6 +222,49 @@ fn perf_frames_while_interacting(cx: &mut TestAppContext) {
     report("frame while typing the search", &times, FRAME);
 }
 
+/// Paging at LARGE scale: wheeling the table through at least three
+/// pages (600+ rows loaded) never blows a frame — including the frames
+/// where a page lands and the virtual list grows (perf AC3).
+#[gpui::test]
+#[ignore = "scale perf (3.55): cargo test --release -p financi --bin financi -- ui::tests::perf --ignored"]
+fn perf_table_pages_at_scale(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell_scaled(cx, financi_db::seed::LARGE);
+    wait_idle(cx, &shell);
+    settle(cx, handle);
+    let dash = cx.update(|cx| dash(cx, &shell));
+    let at = {
+        let mut window = VisualTestContext::from_window(handle, cx);
+        window
+            .debug_bounds("panel:table")
+            .map(viewport_centre)
+            .unwrap_or_else(|| point(px(600.), px(700.)))
+    };
+    let mut times = Vec::new();
+    // Wheel towards the bottom and pump: the frame right after the
+    // pump is the frame a page lands and paints. Stop once three
+    // pages are on screen.
+    for _ in 0..80 {
+        wheel(cx, handle, at, 0., -1_000.);
+        let started = Instant::now();
+        draw_frame(cx, handle);
+        times.push(started.elapsed());
+        cx.run_until_parked();
+        let started = Instant::now();
+        draw_frame(cx, handle);
+        times.push(started.elapsed());
+        if cx.update(|cx| dash.read(cx).loaded_rows) >= 600 {
+            break;
+        }
+    }
+    let loaded = cx.update(|cx| dash.read(cx).loaded_rows);
+    assert!(
+        loaded >= 600,
+        "paged through {loaded} rows, not three 200-row pages",
+        loaded = loaded
+    );
+    report("frame while paging the table at LARGE", &times, FRAME);
+}
+
 /// The Rules page with 1 000 rules: scrolling the list never blows a
 /// frame (the list is virtual; a frame draws the visible rules).
 #[gpui::test]

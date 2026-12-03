@@ -468,7 +468,9 @@ fn an_empty_range_draws_no_donut_and_no_legend(cx: &mut TestAppContext) {
     });
     dash(cx, &shell).update(cx, |d, cx| {
         d.chart_rows.clear();
-        cx.notify();
+        // 010: the panel's bars are cached on the change protocol, so
+        // a direct write must report it like a load does.
+        d.changed(DashboardChanges::DATA, cx);
     });
     resize_and_draw(cx, handle, 1200., 720.);
     settle(cx, handle);
@@ -755,7 +757,9 @@ fn the_legend_overflows_into_a_more_chip(cx: &mut TestAppContext) {
                 share: (i + 1) as f64 / 1176.,
             })
             .collect();
-        cx.notify();
+        // 010: report the write like a load does, so the panel's cached
+        // bars turn over.
+        d.changed(DashboardChanges::DATA, cx);
     });
     resize_and_draw(cx, handle, 1200., 720.);
     settle(cx, handle);
@@ -934,7 +938,9 @@ fn the_chart_renders_long_names_and_many_categories(cx: &mut TestAppContext) {
                 share: 0.04,
             })
             .collect();
-        cx.notify();
+        // 010: report the write like a load does, so the panel's cached
+        // bars turn over.
+        d.changed(DashboardChanges::DATA, cx);
     });
     let slices = cx.update(|cx| {
         dash(cx, &shell).read(cx).chart_slices(
@@ -967,6 +973,60 @@ fn set_twelve_categories(cx: &mut TestAppContext, shell: &Entity<Shell>) {
                 share: (12 - i) as f64 / 78.,
             })
             .collect();
-        cx.notify();
+        // 010: report the write like a load does, so the panel's cached
+        // bars turn over.
+        d.changed(DashboardChanges::DATA, cx);
     });
+}
+
+/// 010: the chart's legend rows and donut slices are derived data cached
+/// on the state — a panel repaint from an input that did not move (a
+/// `MEASURED` probe beat) reads the cache, while a change to the bits
+/// baked into them (a `SELECTION`) rebuilds. The build counter proves
+/// the rebuild count, the render counter that the paint still happened.
+#[gpui::test]
+fn the_chart_rebuilds_its_bars_only_when_its_inputs_change(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_chart_rows);
+    wait_until(cx, "three chart rows", |cx| {
+        dash(cx, &shell).read(cx).chart_rows.len() == 3
+    });
+    resize_and_draw(cx, handle, 1200., 720.);
+    settle(cx, handle);
+    let (built, chart) = cx.update(|cx| {
+        let d = dash(cx, &shell).read(cx);
+        (d.chart_bars_built.get(), d.panel_renders(cx).1)
+    });
+    assert!(
+        built > 0 && chart > 0,
+        "the chart painted and built its bars: {built} builds, {chart} renders"
+    );
+
+    // An unrelated repaint: a measurement event moves no bar input.
+    cx.update(|cx| {
+        dash(cx, &shell).update(cx, |d, cx| d.changed(DashboardChanges::MEASURED, cx));
+    });
+    settle(cx, handle);
+    let (built2, chart2) = cx.update(|cx| {
+        let d = dash(cx, &shell).read(cx);
+        (d.chart_bars_built.get(), d.panel_renders(cx).1)
+    });
+    assert!(
+        chart2 > chart,
+        "the MEASURED event repaints the chart panel: {chart} -> {chart2}"
+    );
+    assert_eq!(
+        built2, built,
+        "a repaint without moved inputs does not rebuild the bars"
+    );
+
+    // A moved input: the selection is baked into the slices' dimming.
+    cx.update(|cx| {
+        dash(cx, &shell).update(cx, |d, cx| d.changed(DashboardChanges::SELECTION, cx));
+    });
+    settle(cx, handle);
+    let built3 = cx.update(|cx| dash(cx, &shell).read(cx).chart_bars_built.get());
+    assert!(
+        built3 > built2,
+        "a SELECTION change rebuilds the bars: {built2} -> {built3}"
+    );
 }

@@ -283,6 +283,12 @@ impl DashboardState {
                 Err(DbError::Superseded) => {}
                 Err(e) => {
                     this.notify_err(format!("Database error: {e}"), cx);
+                    // A load that errored never reaches
+                    // `apply_dashboard_rows`: release the delegate's
+                    // append mirror here too, so paging on the rows
+                    // still on screen can never wedge (perf AC2).
+                    this.table
+                        .update(cx, |t, _| t.delegate_mut().loading_more = false);
                     this.stamp_applied(generation);
                 }
             });
@@ -369,10 +375,10 @@ impl DashboardState {
                 // Superseded by a newer append, or a full load landed
                 // meanwhile: either way the screen moves on and this
                 // page belongs to a stale query.
-                Err(DbError::Superseded) => this.dismiss_load_more(generation),
+                Err(DbError::Superseded) => this.dismiss_load_more(generation, cx),
                 Err(e) => {
                     this.notify_err(format!("Database error: {e}"), cx);
-                    this.dismiss_load_more(generation);
+                    this.dismiss_load_more(generation, cx);
                 }
             });
         })
@@ -391,21 +397,29 @@ impl DashboardState {
             return; // a newer append owns the screen now
         }
         self.loading_more = false;
-        if rows.is_empty() {
-            return;
+        let has_rows = !rows.is_empty();
+        if has_rows {
+            self.loaded_rows += rows.len();
         }
-        self.loaded_rows += rows.len();
         self.table.update(cx, |t, cx| {
-            t.delegate_mut().append_rows(rows);
-            t.refresh(cx);
+            // Release the delegate's mirror of the append guard with the
+            // page's own: the next near-bottom frame may ask again, and
+            // only a *frame* may spawn a task (perf AC2).
+            t.delegate_mut().loading_more = false;
+            if has_rows {
+                t.delegate_mut().append_rows(rows);
+                t.refresh(cx);
+            }
         });
     }
 
     /// Release the append guard after a page that never applied (3.55):
     /// the next near-bottom frame may ask again.
-    fn dismiss_load_more(&mut self, generation: u64) {
+    fn dismiss_load_more(&mut self, generation: u64, cx: &mut Context<Self>) {
         if self.load_more_gen == generation {
             self.loading_more = false;
+            self.table
+                .update(cx, |t, _| t.delegate_mut().loading_more = false);
         }
     }
 
@@ -551,6 +565,11 @@ impl DashboardState {
             let delegate = t.delegate_mut();
             delegate.set_rows(rows);
             delegate.total_rows = total_rows;
+            // A full load replaces the rows whole, and `start_load`
+            // already released the page's append guard: release the
+            // delegate's mirror too, so paging works again on the new
+            // rows (perf AC2).
+            delegate.loading_more = false;
             delegate.child_choices = child_choices;
             delegate.rule_offer = rule_offer;
             delegate.rules = compiled_rules;

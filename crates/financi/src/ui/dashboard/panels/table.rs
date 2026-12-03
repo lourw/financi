@@ -92,11 +92,22 @@ pub(in crate::ui::dashboard) struct TablePanel {
     _subs: Subscription,
     /// Dock focus handle (3.100: `Panel`'s `Focusable` bound).
     focus: FocusHandle,
+    /// 010 test hook: how many times this panel has rendered.
+    #[cfg(test)]
+    renders: std::cell::Cell<usize>,
 }
 
 impl TablePanel {
     pub(super) fn new(state: Entity<DashboardState>, cx: &mut Context<Self>) -> Self {
-        const MASK: DashboardChanges = DashboardChanges::ALL;
+        // 010: the bits this panel paints from — the loaded rows and the
+        // empty-state signal (DATA), the filter controls' immediate
+        // repaints including the table sort (FILTER), and its own
+        // measured width (MEASURED). No SELECTION: the legend, month and
+        // drill-down selections repaint the legend, grid and bars, and
+        // reach the table only through the reload's DATA.
+        const MASK: DashboardChanges = DashboardChanges::DATA
+            .union(DashboardChanges::FILTER)
+            .union(DashboardChanges::MEASURED);
         let _subs = cx.subscribe(&state, |_, _, ev: &DashboardEvent, cx| {
             if MASK.intersects(ev.0) {
                 cx.notify();
@@ -106,12 +117,21 @@ impl TablePanel {
             state,
             _subs,
             focus: cx.focus_handle(),
+            #[cfg(test)]
+            renders: std::cell::Cell::new(0),
         }
+    }
+    /// 010 test hook: the render counter.
+    #[cfg(test)]
+    pub(in crate::ui::dashboard) fn renders(&self) -> usize {
+        self.renders.get()
     }
 }
 
 impl Render for TablePanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        self.renders.set(self.renders.get() + 1);
         self.state
             .update(cx, |state, cx| state.render_table_panel(cx))
     }

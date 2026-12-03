@@ -192,6 +192,22 @@ pub(in crate::ui) struct StackColPaint {
     pub(in crate::ui) segments: Vec<StackSegPaint>,
 }
 
+/// 010: the stacked panel's derived bars — the shaped months and their
+/// painted columns — held against the inputs baked into them: the
+/// [`DashboardState::bars_gen`] and
+/// [`DashboardState::stacked_measure_gen`] the build ran at, the
+/// [`monthly_stacks`] shape it read, and the theme colours it sampled.
+/// A cache hit needs only `Rc` clones. Private fields: it is only ever
+/// read and rewritten through [`DashboardState::stacked_cols_cached`].
+pub(in crate::ui::dashboard) struct StackedColsCache {
+    bars_gen: u64,
+    measure_gen: u64,
+    palette: [Hsla; 12],
+    muted: Hsla,
+    stacks: Rc<Vec<MonthStack>>,
+    cols: Rc<Vec<StackColPaint>>,
+}
+
 impl DashboardState {
     /// Store the stacked bars' measured plot viewport width (3.93, from
     /// the probe on `stacked:plot`); it only drives month-label thinning.
@@ -201,6 +217,9 @@ impl DashboardState {
             return;
         }
         self.stacks_plot_w = w;
+        // 010: the month-label plan baked into the cached columns reads
+        // this width, so the cache turns over with it.
+        self.stacked_measure_gen += 1;
         self.changed(DashboardChanges::MEASURED, cx);
     }
     /// The stacked bars' shaped months (3.93), from the cached summary —
@@ -351,6 +370,44 @@ impl DashboardState {
             })
             .collect()
     }
+    /// 010: the shaped months and their painted columns, cached against
+    /// the generations their inputs move with ([`DashboardState::bars_gen`]
+    /// for the data, drill and selection,
+    /// [`DashboardState::stacked_measure_gen`] for the label plan) plus
+    /// the theme colours they bake in and the `stacks_mut` shape: a panel
+    /// repaint from anything that moved none of those reads the cache
+    /// instead of rebuilding every column (the 3.85 pattern).
+    pub(in crate::ui) fn stacked_cols_cached(
+        &mut self,
+        colors: &HashMap<i64, usize>,
+        palette: [Hsla; 12],
+        muted: Hsla,
+    ) -> (Rc<Vec<MonthStack>>, Rc<Vec<StackColPaint>>) {
+        let stacks = self.stacks_mut();
+        if let Some(cache) = self.stacked_cols.as_ref().filter(|c| {
+            c.bars_gen == self.bars_gen
+                && c.measure_gen == self.stacked_measure_gen
+                && c.palette == palette
+                && c.muted == muted
+                && Rc::ptr_eq(&c.stacks, &stacks)
+        }) {
+            return (stacks, cache.cols.clone());
+        }
+        let cols = Rc::new(self.stacked_paint(&stacks, colors, palette, muted));
+        #[cfg(test)]
+        self.stacked_cols_built
+            .set(self.stacked_cols_built.get() + 1);
+        let out = (stacks.clone(), cols.clone());
+        self.stacked_cols = Some(StackedColsCache {
+            bars_gen: self.bars_gen,
+            measure_gen: self.stacked_measure_gen,
+            palette,
+            muted,
+            stacks,
+            cols,
+        });
+        out
+    }
     /// The 3.93 panel: *Monthly spending by category* — the summary's
     /// monthly figures as stacked bars, one segment per top-level parent
     /// (the drilled-in parent's children when drilled), full width and
@@ -371,8 +428,9 @@ impl DashboardState {
                 category_palette(theme),
             )
         };
-        let stacks = self.stacks_mut();
-        let paint = self.stacked_paint(&stacks, &colors, palette, muted);
+        // 010: the bars are the cached derived data; a repaint with the
+        // inputs where they are reads the cache.
+        let (stacks, paint) = self.stacked_cols_cached(&colors, palette, muted);
         // 3.100: the dock owns the panel box, the title and the size;
         // both states paint the padded column below the title row.
         let panel_shell = || v_flex().size_full().min_w_0().p_4().gap_2();
@@ -524,7 +582,7 @@ impl DashboardState {
             || self.filter.uncategorized_only;
         let mut legend: Vec<(Option<i64>, SharedString, Hsla, i64)> = Vec::new();
         let mut grand: i64 = 0;
-        for col in &paint {
+        for col in paint.iter() {
             for seg in &col.segments {
                 grand += seg.cents;
                 match legend.iter_mut().find(|(id, _, _, _)| *id == seg.id) {

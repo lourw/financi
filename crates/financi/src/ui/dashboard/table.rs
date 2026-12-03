@@ -122,6 +122,17 @@ pub struct TxTable {
     /// Fired when the user scrolls near the bottom while [`Self::has_more`]
     /// holds (3.55); the dashboard starts the append job.
     pub(in crate::ui) on_load_more: Option<LoadMoreFn>,
+    /// 3.55 paging (perf AC2): the page's append guard mirrored here. The
+    /// component spawns its load-more task on every frame it stays near
+    /// the bottom and `has_more` holds, so the mirror — not the page —
+    /// is what stops the per-frame task churn. Set when the delegate
+    /// dispatches; cleared by the page when an append lands or is
+    /// dismissed, and when a full load replaces the rows.
+    pub(in crate::ui) loading_more: bool,
+    /// Counts `on_load_more` dispatches, for the counter test: proves one
+    /// dispatch per page boundary whatever the frames do (perf AC2).
+    #[cfg(test)]
+    pub(in crate::ui) load_more_spawns: std::cell::Cell<usize>,
     /// One entry per row of `rows`, built by [`TxTable::set_rows`]: the
     /// formatted cell text and parsed merchant, so `render_td` never
     /// works per frame (3.85).
@@ -180,12 +191,24 @@ impl TableDelegate for TxTable {
     }
 
     fn has_more(&self, _: &App) -> bool {
-        self.rows.len() < self.total_rows
+        // The component gates its per-frame load-more task on this, so
+        // it doubles as the in-flight guard: while a page is on its way,
+        // or once every row the filter matches is on screen, the
+        // component never spawns one (perf AC2).
+        !self.loading_more && self.rows.len() < self.total_rows
     }
 
     fn load_more(&mut self, window: &mut Window, cx: &mut Context<TableState<Self>>) {
         // The component calls this repeatedly while the user stays near
-        // the bottom; the page guards against dispatching twice.
+        // the bottom; the guards keep it to one dispatch per page
+        // boundary — none while one is in flight, none once everything
+        // is loaded (perf AC2).
+        if self.loading_more || self.rows.len() >= self.total_rows {
+            return;
+        }
+        #[cfg(test)]
+        self.load_more_spawns.set(self.load_more_spawns.get() + 1);
+        self.loading_more = true;
         if let Some(on_load_more) = &self.on_load_more {
             on_load_more(window, cx);
         }

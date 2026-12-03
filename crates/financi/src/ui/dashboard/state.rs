@@ -6,6 +6,8 @@
 //! change events emitted here instead of sharing one repaint.
 
 use super::panels::DashboardPanels;
+use super::panels::chart::ChartBarsCache;
+use super::panels::stacked::StackedColsCache;
 use super::*;
 use crate::ui::page::{PageEntity, PageEvent, watch_catalog};
 use gpui_kit::base::dock::DockArea;
@@ -28,7 +30,6 @@ impl DashboardChanges {
     /// The measured mirrors the bounds probes feed (3.86): plot and
     /// panel widths and the scroller height.
     pub(in crate::ui) const MEASURED: Self = Self(1 << 3);
-    pub(in crate::ui) const ALL: Self = Self(0b1111);
 
     /// Union of two sets, const-callable so a subscription mask can be
     /// a `const` (the [`Domains::union`] idiom).
@@ -156,6 +157,28 @@ pub(crate) struct DashboardState {
     /// 3.93: the stacked chart's measured plot viewport width, used only
     /// to thin the month labels (see [`Self::set_stacks_plot_width`]).
     pub(in crate::ui) stacks_plot_w: f32,
+    /// 010: bumped by every [`Self::changed`] but a pure measurement —
+    /// the generation the chart's and the stacked bars' caches of their
+    /// derived paint data key on, so a panel repaint that moved nothing
+    /// (another panel's probe, say) reads the cache instead of rebuilding
+    /// rows, slices and columns per frame (the 3.85 cache pattern).
+    pub(in crate::ui) bars_gen: u64,
+    /// 010: bumped when the stacked bars' own measured input moves (the
+    /// plot width; the label metrics are fixed at construction). Part of
+    /// the stacked columns' cache key, alongside [`Self::bars_gen`].
+    pub(in crate::ui) stacked_measure_gen: u64,
+    /// 010: the chart panel's cached legend rows and donut slices, keyed
+    /// on [`Self::bars_gen`] and the theme colours they bake in (see
+    /// [`DashboardState::chart_bars_cached`]).
+    pub(in crate::ui::dashboard) chart_bars: Option<ChartBarsCache>,
+    /// 010: the stacked panel's cached shaped months and painted columns
+    /// (see [`DashboardState::stacked_cols_cached`]).
+    pub(in crate::ui::dashboard) stacked_cols: Option<StackedColsCache>,
+    /// 010 test hooks: how many times each bar cache missed and rebuilt.
+    #[cfg(test)]
+    pub(in crate::ui) chart_bars_built: std::cell::Cell<usize>,
+    #[cfg(test)]
+    pub(in crate::ui) stacked_cols_built: std::cell::Cell<usize>,
     /// 3.100: the summary panel's own vertical scroller (it replaces the
     /// old page scroller — the dock panels scroll inside themselves).
     /// `set_visible` resets it to the top on page entry.
@@ -261,8 +284,32 @@ impl DashboardState {
     /// reports, never from a render pass — the emit would re-enter the
     /// frame mid-paint through the subscribers.
     pub(in crate::ui) fn changed(&mut self, changes: DashboardChanges, cx: &mut Context<Self>) {
+        // 010: every bit but a pure measurement moves data or selection
+        // that the chart's and the stacked bars' derived paint data bake
+        // in — bump the generation so both caches miss on the next paint.
+        if changes.intersects(
+            DashboardChanges::DATA
+                .union(DashboardChanges::FILTER)
+                .union(DashboardChanges::SELECTION),
+        ) {
+            self.bars_gen += 1;
+        }
         cx.emit(DashboardEvent(changes));
         cx.notify();
+    }
+    /// 010 test hook: how many times the table and the chart panel
+    /// entities have rendered — the counters behind the narrowed
+    /// subscriptions (see the `dock` tests).
+    #[cfg(test)]
+    pub(in crate::ui) fn panel_renders(&self, cx: &App) -> (usize, usize) {
+        let panels = self
+            .dock_panels
+            .as_ref()
+            .expect("the dock is up once the page has painted");
+        (
+            panels.table.read(cx).renders(),
+            panels.chart.read(cx).renders(),
+        )
     }
 }
 
@@ -352,6 +399,9 @@ impl DashboardState {
                     cells: Vec::new(),
                     total_rows: 0,
                     on_load_more: Some(on_load_more),
+                    loading_more: false,
+                    #[cfg(test)]
+                    load_more_spawns: std::cell::Cell::new(0),
                     #[cfg(test)]
                     cells_built: std::cell::Cell::new(0),
                     child_choices: Vec::new(),
@@ -497,6 +547,14 @@ impl DashboardState {
             stacks_drill: None,
             stacks_scroll: ScrollHandle::new(),
             stacks_plot_w: 0.,
+            bars_gen: 0,
+            stacked_measure_gen: 0,
+            chart_bars: None,
+            stacked_cols: None,
+            #[cfg(test)]
+            chart_bars_built: std::cell::Cell::new(0),
+            #[cfg(test)]
+            stacked_cols_built: std::cell::Cell::new(0),
             summary_rows_scroll: ScrollHandle::new(),
             accounts_filter_scroll: ScrollHandle::new(),
             dock: None,
@@ -634,7 +692,13 @@ impl PageEntity for DashboardState {
 
 impl DashboardState {
     /// Today, for the preset ranges; `preset_range` itself never reads a
-    /// clock.
+    /// clock. Under `cfg(test)` the clock is pinned (the lesson's pinable
+    /// "today"): the demo fixtures end in early November 2026 and the
+    /// suite was written with that window in mind, so a real calendar
+    /// that moves past it would silently drop fixture rows out of the
+    /// default *Last 3 months* range. Pinned: 2026-11-07, a day every
+    /// fixture falls inside every preset the tests exercise.
+    #[cfg(not(test))]
     pub(in crate::ui) fn today() -> NaiveDate {
         // Tests run on a pinned clock (mid-November 2026): the suite's
         // hard-dated fixtures and expected month grids are written for
@@ -652,5 +716,10 @@ impl DashboardState {
         {
             chrono::Local::now().date_naive()
         }
+    }
+    /// The pinned test clock (see the [`Self::today`] doc).
+    #[cfg(test)]
+    pub(in crate::ui) fn today() -> NaiveDate {
+        chrono::NaiveDate::from_ymd_opt(2026, 11, 7).unwrap()
     }
 }

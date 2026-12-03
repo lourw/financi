@@ -743,3 +743,41 @@ fn a_range_with_no_spending_shows_the_empty_state(cx: &mut TestAppContext) {
         "no bars paint in the empty state"
     );
 }
+
+/// 010: the stacked panel's painted columns are derived data cached on
+/// the state — a panel repaint from an input that did not move (a
+/// `MEASURED` probe beat from any panel) reads the cache, while a change
+/// to the bits baked into them (a `SELECTION`) rebuilds.
+#[gpui::test]
+fn the_stacked_panel_rebuilds_its_bars_only_when_its_inputs_change(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_chart_rows);
+    wait_until(cx, "table loaded", |cx| {
+        dash(cx, &shell).read(cx).row_count == 4
+    });
+    resize_and_draw(cx, handle, 1200., 720.);
+    settle(cx, handle);
+    let built = cx.update(|cx| dash(cx, &shell).read(cx).stacked_cols_built.get());
+    assert!(built > 0, "the stacked panel painted and built its bars");
+
+    // An unrelated repaint: a measurement event moves no bar input.
+    cx.update(|cx| {
+        dash(cx, &shell).update(cx, |d, cx| d.changed(DashboardChanges::MEASURED, cx));
+    });
+    settle(cx, handle);
+    let built2 = cx.update(|cx| dash(cx, &shell).read(cx).stacked_cols_built.get());
+    assert_eq!(
+        built2, built,
+        "a repaint without moved inputs does not rebuild the stacked bars"
+    );
+
+    // A moved input: the selection is baked into the segment dimming.
+    cx.update(|cx| {
+        dash(cx, &shell).update(cx, |d, cx| d.changed(DashboardChanges::SELECTION, cx));
+    });
+    settle(cx, handle);
+    let built3 = cx.update(|cx| dash(cx, &shell).read(cx).stacked_cols_built.get());
+    assert!(
+        built3 > built2,
+        "a SELECTION change rebuilds the stacked bars: {built2} -> {built3}"
+    );
+}

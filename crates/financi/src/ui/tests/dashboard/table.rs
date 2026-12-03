@@ -606,6 +606,50 @@ fn load_more_appends_the_next_page(cx: &mut TestAppContext) {
     });
 }
 
+/// Perf AC2: the component spawns a load-more task on every frame its
+/// visible range sits near the bottom while `has_more` holds; the
+/// delegate's guards turn that into exactly one dispatch for the one
+/// page boundary — none while a page is in flight, none once every row
+/// the filter matches is on screen.
+#[gpui::test]
+fn table_load_more_spawns_once_per_page(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_paged_rows);
+    wait_until(cx, "first page", |cx| {
+        dash(cx, &shell).read(cx).loaded_rows == 200
+    });
+    settle(cx, handle);
+    let at = viewport_centre(bounds(cx, handle, "panel:table"));
+    // Park the viewport at the bottom: every frame the range processor
+    // runs, the component asks the delegate for another page.
+    for _ in 0..10 {
+        wheel(cx, handle, at, 0., -1_000.);
+        draw_frame(cx, handle);
+        cx.run_until_parked();
+    }
+    wait_until(cx, "second page appended", |cx| {
+        dash(cx, &shell).read(cx).loaded_rows == 250
+    });
+    // Still parked at the bottom with everything loaded: more frames,
+    // more asks the delegate must not pass on.
+    for _ in 0..5 {
+        wheel(cx, handle, at, 0., -1_000.);
+        draw_frame(cx, handle);
+        cx.run_until_parked();
+    }
+    cx.update(|cx| {
+        let d = dash(cx, &shell).read(cx);
+        assert!(!d.loading_more);
+        let delegate = d.table.read(cx).delegate();
+        assert_eq!(delegate.rows.len(), 250);
+        assert!(!delegate.has_more(cx));
+        assert_eq!(
+            delegate.load_more_spawns.get(),
+            1,
+            "one page boundary, one dispatch — the frames in between spawn nothing"
+        );
+    });
+}
+
 /// 3.55: a filter change replaces the rows whole — back to one page —
 /// and an append dispatched for the old query lands nowhere.
 #[gpui::test]
