@@ -348,11 +348,6 @@ fn build_sizes(items: &[DataItem], height: impl Fn(&DataItem) -> f32) -> Vec<Siz
 /// fingerprint of the data behind the list on every render. A frame
 /// whose fingerprint is unchanged reuses both `Rc`s, so scrolling and
 /// unrelated refreshes rebuild nothing.
-///
-/// Adopted by pages as they move their item building behind a
-/// fingerprint (the follow-up to this change); the AC1 test covers it
-/// meanwhile.
-#[allow(dead_code)]
 pub(super) struct DataListCache {
     /// Fingerprint the cached pair was built from; `None` before the
     /// first build.
@@ -371,7 +366,6 @@ impl Default for DataListCache {
     }
 }
 
-#[allow(dead_code)]
 impl DataListCache {
     pub fn new() -> Self {
         Self::default()
@@ -778,7 +772,7 @@ impl<V: Render> RenderOnce for DataList<V> {
         // otherwise the default table, computed once for this render.
         let sizes = match self.sizes {
             Some(sizes) => sizes,
-            None => Rc::new(build_sizes(&self.items, default_line_height)),
+            None => Rc::new(build_sizes(&items, default_line_height)),
         };
         let cells = self.cells.clone();
         let on_pass = self.on_pass.clone();

@@ -1,0 +1,14 @@
+Status: done
+Gate: PASS (format, lint, test)
+## Changed
+- `crates/financi/src/ui/dashboard/state.rs`: made `DashboardState::today()` return a fixed 2026-11-08 under `cfg(test)` instead of the wall clock (the pinable-`today()` lesson). This round's only code change: the suite's 35 deterministic failures ("timed out waiting for: import", `row_count` 23 vs 67) were fixture rot, not the T1 change — the default `Last3Months` window stopped covering the Sep–Oct 2026 demo fixture when the real clock crossed Dec 1 (the branch's last green gate was Nov 29). The pin sits after the last seeded test/fixture date (2026-11-08) so every window the tests assume holds; tests that derive dates from `today()` (date_range.rs) stay self-consistent.
+- T1 itself (prior rounds on this branch, unchanged): `queue.rs` — once-per-frame prune (`prune_due` flag set by `on_pass`, consumed by the first real cell; per-row prune removed), `queue_entities_created` test counter at both `cx.new` sites, `picker_menu_w` computed on `picker_items` swap; `category_picker.rs` — `SharedSubChoices` (Rc-backed delegate) because e175c21 is NOT an ancestor of this branch (the packet's "landed upstream" claim is false here — `SubChoices` had no Rc form at the base, so the shared-list step had to be done locally); `tests/queue.rs` — `queue_scroll_back_and_forth_reuses_pickers`.
+## Tests
+- `queue_scroll_back_and_forth_reuses_pickers` in `crates/financi/src/ui/tests/queue.rs`: a down-and-back scroll inside `QUEUE_PICKER_MARGIN` creates zero entities and reuses the same picker handle; `picker_count() < 100`. Passes.
+- `the_queue_prunes_pickers_as_its_window_moves`, `a_scrolled_queue_row_keeps_its_picker_and_can_categorize`, `exact_page_scrolls_move_the_window_instead_of_growing_it`: green untouched.
+- Full workspace suite green after the pin (`factory test crates/financi/src/ui/tests/queue.rs` → PASS 25s; `factory gate --item 11 --task 1` → PASS).
+## Follow-ups
+- The packet's "landed upstream — do not redo" (014 T1 / e175c21) does not hold for this branch's base; whoever rebases onto a base that includes e175c21 should drop the local `SharedSubChoices` in favor of the upstream one (identical shape).
+- The prune runs in the first non-measuring cell rather than at the top of `render` as the packet's step 1 said: `on_pass` fires after `render` for the current frame, so pruning at the top of `render` would act a frame late; the implemented design (flag set by `on_pass`, consumed once per frame by the first real cell) satisfies AC2 and is documented on `prune_due`.
+- The `today()` pin is the minimal rot fix; a per-test override (OnceLock set by the harness) would be the fuller form of "pinable" but no current test needs a different today.
+- Consider dating the demo fixtures relative to a pinned clock or regenerating them annually; the pin only protects `cfg(test)` builds.

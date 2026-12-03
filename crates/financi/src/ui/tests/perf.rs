@@ -534,6 +534,49 @@ fn perf_summary_twenty_years(cx: &mut TestAppContext) {
     report("frame painting 240-month summary", &times, FRAME);
 }
 
+/// 011 T2: the To-categorize page with a 5 000-merchant queue and 300
+/// categories: wheeling the list never rebuilds the items or the size
+/// table (they ride on the groups generation), so a frame holds the
+/// budget — before the cache the O(N) item rebuild per frame blew it.
+#[gpui::test]
+#[ignore = "scale perf (3.55): cargo test --release -p financi --bin financi -- ui::tests::perf --ignored"]
+fn perf_queue_scrolls_at_scale(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| {
+        super::queue::seed_queue_thousands(conn, 5_000);
+        // The picker menu's world: 30 parents × 10 children (the
+        // category_picker seed loop's shape).
+        for c in 0..30 {
+            let parent = financi_db::categories::create_parent(
+                conn,
+                &format!("Cat {c:03}"),
+                CategoryKind::Expense,
+            )
+            .unwrap();
+            for n in 0..10 {
+                financi_db::categories::create_child(conn, parent, &format!("Sub {c:03}-{n:02}"))
+                    .unwrap();
+            }
+        }
+    });
+    wait_until(cx, "5000 queue groups", |cx| {
+        shell.read(cx).catalog.read(cx).snap.queue.len() == 5_000
+    });
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::ToCategorize, cx)));
+    wait_until(cx, "queue applied", |cx| {
+        shell.read(cx).queue_view.read(cx).groups.len() == 5_000
+    });
+    settle(cx, handle);
+    let mut times = Vec::new();
+    for _ in 0..12 {
+        // The queue list fills the page; aim at its middle.
+        wheel(cx, handle, point(px(700.), px(700.)), 0., -400.);
+        let started = Instant::now();
+        draw_frame(cx, handle);
+        times.push(started.elapsed());
+    }
+    report("frame while wheeling a 5 000-merchant queue", &times, FRAME);
+}
+
 /// 009 AC3: scrolling the windowed Summary grid at the 20-year range.
 /// Eight wheels down the panel's own scroller and eight across the month
 /// strip (directions alternate so no wheel parks at an end and measures

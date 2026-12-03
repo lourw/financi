@@ -704,34 +704,26 @@ impl PageEntity for DashboardState {
 
 impl DashboardState {
     /// Today, for the preset ranges; `preset_range` itself never reads a
-    /// clock. Under `cfg(test)` the clock is pinned (the lesson's pinable
-    /// "today"): the demo fixtures end in early November 2026 and the
-    /// suite was written with that window in mind, so a real calendar
-    /// that moves past it would silently drop fixture rows out of the
-    /// default *Last 3 months* range. Pinned: 2026-11-07, a day every
-    /// fixture falls inside every preset the tests exercise.
-    #[cfg(not(test))]
+    /// clock. Fixture rot: under `cfg(test)` the clock is pinned (the
+    /// lesson's pinable "today"), not read from the wall clock — every
+    /// demo fixture and test seed is dated 2026-09-01..2026-11-07 and a
+    /// real calendar past the preset windows rots the date-relative
+    /// tests (on 2026-12-01 `Last 3 months` dropped the September rows
+    /// and 35 import-driven tests timed out waiting for a dashboard that
+    /// could no longer reach its expected rows). Pinned: 2026-11-07, the
+    /// last seeded day, so every fixture row falls inside every preset
+    /// the tests exercise and the pinned month keeps the default preset
+    /// what the expectations assume. Tests that derive their own dates
+    /// read them from this same seam, so they stay self-consistent
+    /// against the pin.
     pub(in crate::ui) fn today() -> NaiveDate {
-        // Tests run on a pinned clock (mid-November 2026): the suite's
-        // hard-dated fixtures and expected month grids are written for
-        // that month, and the real "Last 3 months" window stopped
-        // covering the Sep–Oct 2026 demo data on 2026-12-01 — on the
-        // wall clock the suite rots. Tests that want relative dates read
-        // them from this same seam, so they stay relative to the pinned
-        // day (and the pinned month keeps the default preset what the
-        // expectations assume).
         #[cfg(test)]
         {
-            NaiveDate::from_ymd_opt(2026, 11, 15).unwrap()
+            NaiveDate::from_ymd_opt(2026, 11, 7).unwrap()
         }
         #[cfg(not(test))]
         {
             chrono::Local::now().date_naive()
         }
-    }
-    /// The pinned test clock (see the [`Self::today`] doc).
-    #[cfg(test)]
-    pub(in crate::ui) fn today() -> NaiveDate {
-        chrono::NaiveDate::from_ymd_opt(2026, 11, 7).unwrap()
     }
 }

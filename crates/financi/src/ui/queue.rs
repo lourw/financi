@@ -54,6 +54,18 @@ pub(super) struct QueuePage {
     /// The queue: uncategorized transactions grouped by merchant, newest
     /// first (as [`uncategorized_by_merchant`] returns them).
     pub(super) groups: Vec<UncategorizedGroup>,
+    /// 011 T2: generation of `groups` — bumped at every mutation (the
+    /// `apply` load, the categorize remove, the failed-write undo
+    /// insert). The two caches below key on it, so a frame where the
+    /// groups did not change — every scroll frame — rebuilds neither
+    /// (011 AC3).
+    groups_gen: u64,
+    /// 011 T2: the list's `DataItem`s and size table, rebuilt only when
+    /// `groups_gen` changes (008's `DataListCache`).
+    items_cache: DataListCache,
+    /// 011 T2: the header summary — pure in the groups (totals and
+    /// merchant count), so it is cached against `groups_gen` too.
+    summary: Option<(u64, String)>,
     /// 3.19: pickers exist only for rows the list has built, and 3.83
     /// prunes the ones that drift outside the rendered range, so this map
     /// stays the size of the visible slice, not the queue. 3.91: the
@@ -95,6 +107,13 @@ pub(super) struct QueuePage {
     /// exact pass range `DataList::on_pass` reports.
     painted_lo: Cell<usize>,
     painted_hi: Cell<usize>,
+    /// 011 T1: `on_pass` sets this when a frame reports its paint range,
+    /// and the first real (non-measuring) cell of that frame prunes and
+    /// clears it — the prune that used to run for every built row now
+    /// runs exactly once per frame, with the current frame's window
+    /// (`on_pass` fires during prepaint, after `render`, so pruning at
+    /// the top of `render` would act a frame late).
+    prune_due: Cell<bool>,
     /// 3.21: the range of rows the queue built last frame, for the
     /// long-queue tests (3.91: folded up from the `DataList` cells calls).
     #[cfg(test)]
@@ -104,6 +123,11 @@ pub(super) struct QueuePage {
     /// for the long-queue tests (like `tree_rows_built`).
     #[cfg(test)]
     pub(super) rows_built: std::cell::Cell<usize>,
+    /// 011 T1: how many row entities (pickers and pattern inputs) the
+    /// row path has created in total — the entity-churn test reads it to
+    /// prove a scroll inside the keep margin rebuilds nothing.
+    #[cfg(test)]
+    pub(super) queue_entities_created: std::cell::Cell<usize>,
 }
 
 impl EventEmitter<PageEvent> for QueuePage {}
@@ -139,6 +163,9 @@ impl PageEntity for QueuePage {
             (cat.snap.queue.clone(), cat.cat_choices())
         };
         self.groups = groups;
+        // 011 T2: the groups changed — the next frame rebuilds the list's
+        // items and the summary off the new generation.
+        self.groups_gen += 1;
         // 3.19: a refresh that dropped a group drops its picker; 3.34: the
         // Categorize-mirror subscription retires with it.
         let current: HashSet<&str> = self.groups.iter().map(|g| g.merchant.as_str()).collect();
@@ -164,7 +191,9 @@ impl PageEntity for QueuePage {
         // window, so flag it and let `render` push the new items.
         // 3.59: the items are the shared grouped list; a rebuild in
         // `Catalog` hands out a fresh `Rc`, so a pointer compare is the
-        // change test.
+        // change test. 011 T1: the pickers' menu width is pure in that
+        // same list, so the `Catalog` recomputes it once per rebuild
+        // (`cat_menu_width`) — the page never computes it per frame.
         if self
             .picker_items
             .as_ref()
@@ -196,6 +225,9 @@ impl QueuePage {
             focus_pending: false,
             _catalog,
             groups: Vec::new(),
+            groups_gen: 0,
+            items_cache: DataListCache::new(),
+            summary: None,
             pickers: RefCell::new(HashMap::new()),
             picker_items: None,
             picker_subs: RefCell::new(HashMap::new()),
@@ -207,10 +239,13 @@ impl QueuePage {
             scroll: VirtualListScrollHandle::new(),
             painted_lo: Cell::new(0),
             painted_hi: Cell::new(0),
+            prune_due: Cell::new(false),
             #[cfg(test)]
             range: std::cell::Cell::new((0, 0)),
             #[cfg(test)]
             rows_built: std::cell::Cell::new(0),
+            #[cfg(test)]
+            queue_entities_created: std::cell::Cell::new(0),
         }
     }
 
@@ -246,12 +281,19 @@ impl QueuePage {
         }
         // 3.59: the shared grouped items — every row's picker offers the
         // same list, searchable, and each owns its own filter state.
+        // 011 T1: the items arrive as the `Catalog` `Rc`, and the
+        // delegate holds that same `Rc` — building a picker for a row is
+        // a pointer clone, not a deep copy of the category tree.
         let items = self
             .picker_items
             .clone()
             .unwrap_or_else(|| self.catalog.read(cx).cat_choices());
         let picker = cx
             .new(|cx| SelectState::new(SubChoices::new(items), None, window, cx).searchable(true));
+        // 011 T1: entity-creation counter for the reuse test.
+        #[cfg(test)]
+        self.queue_entities_created
+            .set(self.queue_entities_created.get() + 1);
         // 3.34: the row's Categorize button mirrors the picker — disabled
         // with no pick, enabled with one — so a confirmed pick re-renders
         // the rows. The subscription lives exactly as long as the picker.
@@ -311,6 +353,10 @@ impl QueuePage {
             return input;
         }
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(merchant.to_string()));
+        // 011 T1: entity-creation counter for the reuse test.
+        #[cfg(test)]
+        self.queue_entities_created
+            .set(self.queue_entities_created.get() + 1);
         // Enter in the pattern input is the row's Categorize button — but
         // only with a pick, exactly like the disabled button. The
         // subscription lives exactly as long as the input.
@@ -369,11 +415,11 @@ impl QueuePage {
     /// just drew, plus any picker holding an active selection — a pick made
     /// further up the list is a pending action, and the user may be
     /// mid-interaction with it. A pruned picker rebuilds lazily from the
-    /// current category list the next time its row renders. 3.91: the
-    /// cells callback is where the page learns what painted, so the prune
-    /// runs there too, once per built row; H4: the window is the exact
-    /// pass range, set before any row builds, so the survivors match the
-    /// old once-per-frame prune. `pub(super)` for the same tests.
+    /// current category list the next time its row renders. 011 T1: the
+    /// prune runs once per frame, from the first real cell after
+    /// `on_pass` reported the frame's range (it used to run for every
+    /// built row, on the same window). `pub(super)` for the tests that
+    /// drive passes directly.
     pub(super) fn prune_visible(&self, cx: &App) {
         if self.pickers.borrow().is_empty() && self.inputs.borrow().is_empty() {
             return;
@@ -451,6 +497,8 @@ impl QueuePage {
         // through the removal, so a rolled-back row reads as it did.
         let at = self.groups.iter().position(|g| g.merchant == merchant);
         let undo = at.map(|index| (index, self.groups.remove(index)));
+        // 011 T2: the group left the list — new generation.
+        self.groups_gen += 1;
         let db = self.db.clone();
         let merchant_for_db = merchant.clone();
         // 3.95: the toast names the rule only when the user wrote one —
@@ -487,6 +535,8 @@ impl QueuePage {
                         {
                             let at = index.min(this.groups.len());
                             this.groups.insert(at, group);
+                            // 011 T2: the rollback put the row back.
+                            this.groups_gen += 1;
                         }
                         // 3.95: the refusal ("That rule doesn't match
                         // BEANERY") is about this click, not a page-wide
@@ -557,13 +607,17 @@ impl Render for QueuePage {
                 let pickers: Vec<_> = self.pickers.borrow().values().cloned().collect();
                 for picker in pickers {
                     picker.update(cx, |s, cx| {
+                        // 011 T1: push the same `Rc` into every picker.
                         s.set_items(SubChoices::new(Rc::clone(&items)), window, cx)
                     });
                 }
             }
         }
-        // 014 T1: the row pickers' menu width is cached in the catalog
-        // with the grouped items — reading it costs nothing per frame.
+        // 3.59: menu width for the row pickers — the longest grouped
+        // label up to 320 px. 014 T1: the row pickers' menu width is
+        // cached in the catalog with the grouped items — computing it is
+        // the one thing that must happen once per category change, not
+        // per frame (011 AC1), and the catalog does exactly that.
         let picker_menu_w = self.catalog.read(cx).cat_menu_width();
         let (muted, danger) = {
             let theme = cx.theme();
@@ -572,12 +626,27 @@ impl Render for QueuePage {
         // 3.34: the header summary counts what the list below shows —
         // transactions and merchants, both through `flow::count`. Its
         // debug selector records the exact text so a test can pin it;
-        // 3.91: `page_header` builds the row, so the selector rides on it.
-        let summary = format!(
-            "{} transactions · {} merchants",
-            flow::count(self.groups.iter().map(|g| g.count).sum()),
-            flow::count(self.groups.len() as i64)
-        );
+        // 3.91: `page_header` builds the row, so the selector rides on
+        // it. 011 T2: the counts are an O(N) walk of the groups, so the
+        // string is cached against `groups_gen` — a scroll frame reuses
+        // it, and only a groups change rebuilds it (AC3).
+        if self
+            .summary
+            .as_ref()
+            .is_none_or(|(built, _)| *built != self.groups_gen)
+        {
+            let text = format!(
+                "{} transactions · {} merchants",
+                flow::count(self.groups.iter().map(|g| g.count).sum()),
+                flow::count(self.groups.len() as i64)
+            );
+            self.summary = Some((self.groups_gen, text));
+        }
+        let summary = self
+            .summary
+            .as_ref()
+            .map(|(_, text)| text.clone())
+            .unwrap_or_default();
         let header = page_header(cx, "To categorize", summary.clone(), Vec::new())
             .debug_selector(move || format!("queue:summary:{summary}"));
         // 3.34: one bordered panel (D7: bordered, never filled) fills the
@@ -605,16 +674,21 @@ impl Render for QueuePage {
             // every heading sits over its column and the invisible
             // spacer-button hack is gone. Merchant is the one flex column,
             // so the whole row fits the minimum window (3.22).
-            let items: Vec<DataItem> = self
-                .groups
-                .iter()
-                .enumerate()
-                .map(|(id, g)| DataItem::Row {
-                    id,
-                    selected: false,
-                    selector: format!("queue:row:{}", g.merchant),
-                })
-                .collect();
+            // 011 T2: the items and their size table come from the page's
+            // cache — rebuilt only when the groups generation changes, so
+            // a scroll frame shares both `Rc`s instead of rebuilding the
+            // whole Vec (AC3).
+            let (items, sizes) = self.items_cache.get_or_build(self.groups_gen, || {
+                self.groups
+                    .iter()
+                    .enumerate()
+                    .map(|(id, g)| DataItem::Row {
+                        id,
+                        selected: false,
+                        selector: format!("queue:row:{}", g.merchant),
+                    })
+                    .collect()
+            });
             let columns = vec![
                 DataCol::new("Merchant", Col::Flex, ColAlign::Left),
                 DataCol::new("Total", Col::Fixed(QUEUE_TOTAL_W), ColAlign::Right),
@@ -627,15 +701,24 @@ impl Render for QueuePage {
             panel
                 .child(
                     DataList::new(cx.entity(), columns, items)
+                        // 011 T2: the cached size table rides along with
+                        // the cached items.
+                        .sizes(sizes)
                         // H4: the prune window is the exact pass range,
                         // so an exact-page scroll moves it instead of
                         // growing it (see [`Self::note_paint_pass`]).
-                        .on_pass(move |this, range| this.note_paint_pass(range))
+                        // 011 T1: `on_pass` also flags the frame for the
+                        // once-per-frame prune below.
+                        .on_pass(move |this, range| {
+                            this.note_paint_pass(range);
+                            this.prune_due.set(true);
+                        })
                         // 3.19: the cells callback runs during layout for
                         // the visible slice only, so a queue of thousands
                         // builds (and picks) only what can be on screen;
-                        // 3.83: it is also where the prune runs, so
-                        // pickers retire once their rows stop being built.
+                        // 011 T1: the prune still runs here, but only in
+                        // the first real cell of a reported pass — once
+                        // per frame, not once per row.
                         .cells(move |this, item, measuring, window, cx| {
                             let DataItem::Row { id, .. } = item else {
                                 return Vec::new();
@@ -667,7 +750,11 @@ impl Render for QueuePage {
                             if !measuring {
                                 this.input_for_row(&merchant, window, cx);
                             }
-                            if !measuring {
+                            // 011 T1: the prune runs once per frame — the
+                            // first real cell of the pass `on_pass` just
+                            // reported does it, not every row. Never on
+                            // the measuring call (see 3.105 above).
+                            if !measuring && this.prune_due.take() {
                                 this.prune_visible(cx);
                             }
                             // 3.34: `list_hover`, dividers and the 40 px

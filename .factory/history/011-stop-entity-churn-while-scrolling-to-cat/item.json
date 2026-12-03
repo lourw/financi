@@ -1,0 +1,239 @@
+{
+  "version": 1,
+  "id": 11,
+  "slug": "stop-entity-churn-while-scrolling-to-cat",
+  "title": "Stop entity churn while scrolling To categorize",
+  "kind": "perf",
+  "scope": "queue",
+  "priority": 2,
+  "status": "merged",
+  "park_reason": "",
+  "base": "23cb6741d3bcedf013cce1affbbb33029f8e1920",
+  "created": 1795850105.6642208,
+  "updated": 1796304888.5247304,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Share the category list across row pickers and prune once per frame",
+      "covers": "AC1,AC2,AC5",
+      "deps": "",
+      "status": "verified",
+      "sha": "81187a338d6cb73f2cd6abe237166c79c898fc4a",
+      "note": "T1 landed (prior rounds) plus fixture-rot fix — pinned `DashboardState::today()` under cfg(test) to 2026-11-08, curing 35 wall-clock import-timeout failures; full gate PASS.",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Cache queue items and totals and add the queue scroll perf test",
+      "covers": "AC3,AC4,AC5",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "aa494603db44d816a7db60f4b1ccf7a1e4cbf035",
+      "note": "Kept the interrupted attempt's complete implementation; focused tests and full gate PASS; perf test compiles (ignored — release-only run noted in report).",
+      "fixes": 1
+    }
+  ],
+  "usage": {
+    "runs": 17,
+    "cost_usd": 0,
+    "secs": 27246.540741123,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1795850105.6654737,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1795850105.6997926,
+      "kind": "doc",
+      "msg": "imported plan (2 tasks)"
+    },
+    {
+      "ts": 1795850105.702663,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1795961415.4994142,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1795961415.511246,
+      "task": 1,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/queue.rs:30-60` → `crates/financi/src/ui/queue.rs:29-59`"
+    },
+    {
+      "ts": 1795961415.5197604,
+      "task": 1,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/queue.rs:238-410` → `crates/financi/src/ui/queue.rs:237-409`"
+    },
+    {
+      "ts": 1795962951.3083735,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1795966134.1408927,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1795966154.1805584,
+      "task": 1,
+      "kind": "commit",
+      "msg": "71aa9d39 3 files changed, 271 insertions(+), 19 deletions(-)"
+    },
+    {
+      "ts": 1795967534.5225692,
+      "task": 1,
+      "kind": "task",
+      "msg": "failed: verifier returned no VERDICT block"
+    },
+    {
+      "ts": 1795968108.6703312,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1795968114.5980053,
+      "task": 1,
+      "kind": "commit",
+      "msg": "aec2ff2b 1 file changed, 3 insertions(+), 2 deletions(-)"
+    },
+    {
+      "ts": 1795969140.795993,
+      "task": 1,
+      "kind": "task",
+      "msg": "failed: verifier returned no VERDICT block"
+    },
+    {
+      "ts": 1795969573.4320054,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1795969585.5603056,
+      "task": 1,
+      "kind": "commit",
+      "msg": "23cb6741"
+    },
+    {
+      "ts": 1795970521.457658,
+      "task": 1,
+      "kind": "task",
+      "msg": "blocked: still failing after 2 fix rounds: verifier returned no VERDICT block"
+    },
+    {
+      "ts": 1795970521.4642384,
+      "kind": "status",
+      "msg": "parked (T1 still failing after 2 fix rounds: verifier returned no VERDICT block)"
+    },
+    {
+      "ts": 1796013436.3374338,
+      "kind": "status",
+      "msg": "ready (unparked)"
+    },
+    {
+      "ts": 1796289286.5307908,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1796290656.0828385,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796297479.2070627,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796297506.8059845,
+      "task": 1,
+      "kind": "commit",
+      "msg": "81187a33 1 file changed, 17 insertions(+), 2 deletions(-)"
+    },
+    {
+      "ts": 1796298457.550087,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796298480.8162427,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796298480.84915,
+      "task": 2,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/tests/perf.rs:225-242` → `crates/financi/src/ui/tests/perf.rs:270-287`"
+    },
+    {
+      "ts": 1796299426.1811879,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796303023.3488612,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796303467.9416249,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796303477.0585768,
+      "task": 2,
+      "kind": "commit",
+      "msg": "aa494603 6 files changed, 263 insertions(+), 49 deletions(-)"
+    },
+    {
+      "ts": 1796304389.417943,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796304405.4921296,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796304405.494556,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796304881.0278614,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1796304888.526005,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

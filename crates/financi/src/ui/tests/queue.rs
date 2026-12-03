@@ -503,7 +503,8 @@ fn the_queue_rule_popover_sets_the_pattern(cx: &mut TestAppContext) {
 
 /// 3.19: synthetic queue data — `groups` merchant groups of two uncategorized
 /// transactions each, plus one parent/child pair to categorize onto.
-fn seed_queue_thousands(conn: &financi_db::rusqlite::Connection, groups: usize) {
+/// 011 T2: `pub(super)` so the queue perf test seeds the same world.
+pub(super) fn seed_queue_thousands(conn: &financi_db::rusqlite::Connection, groups: usize) {
     let acct = create_account(conn, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
     conn.execute(
         "INSERT INTO imports (account_id, parser_id, file_name, imported_at, header_raw,
@@ -884,6 +885,113 @@ fn the_queue_prunes_pickers_as_its_window_moves(cx: &mut TestAppContext) {
             "the pick itself survives the scroll"
         );
     });
+}
+
+/// 011 T1: scrolling back and forth over the same rows costs nothing.
+/// The rows within `QUEUE_PICKER_MARGIN` of the rendered range keep their
+/// picker and pattern input, so after one warm-up cycle (which builds
+/// every row either slice touches) a second down-and-back cycle creates
+/// no new entities at all and hands back the very same picker handle.
+#[gpui::test]
+fn queue_scroll_back_and_forth_reuses_pickers(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| seed_queue_thousands(conn, 2_000));
+    wait_until(cx, "2000 queue groups", |cx| queue_len(&shell, cx) == 2_000);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::ToCategorize, cx)));
+    draw_frame(cx, handle);
+    // Ten rows of scroll (40 px rows), well inside the one-screenful
+    // keep margin, down and back — `steps` cycles of it.
+    let cycle = |cx: &mut TestAppContext, steps: usize| {
+        for _ in 0..steps {
+            cx.update(|cx| {
+                shell
+                    .read(cx)
+                    .queue_view
+                    .read(cx)
+                    .scroll
+                    .set_offset(point(px(0.), px(-400.)));
+            });
+            draw_frame(cx, handle);
+            cx.update(|cx| {
+                shell
+                    .read(cx)
+                    .queue_view
+                    .read(cx)
+                    .scroll
+                    .set_offset(Point::default());
+            });
+            draw_frame(cx, handle);
+        }
+    };
+    // Warm-up: the first cycle builds the pickers of the rows the bottom
+    // slice newly reveals; after it every row of both slices exists.
+    cycle(cx, 1);
+    let (created, first) = cx.update(|cx| {
+        let p = shell.read(cx).queue_view.read(cx);
+        (
+            p.queue_entities_created.get(),
+            p.picker("QUEUE MERCHANT 0000")
+                .expect("the first row has a picker"),
+        )
+    });
+    // The measured cycle: the same rows, painted again.
+    cycle(cx, 2);
+    cx.update(|cx| {
+        let p = shell.read(cx).queue_view.read(cx);
+        assert_eq!(
+            p.queue_entities_created.get(),
+            created,
+            "a scroll back and forth inside the keep margin must not \
+             rebuild any picker or pattern input"
+        );
+        assert_eq!(
+            p.picker("QUEUE MERCHANT 0000").expect("picker exists"),
+            first,
+            "the row's picker is the same entity as before the scroll"
+        );
+        assert!(
+            p.picker_count() < 100,
+            "{} pickers — retention must stay bounded",
+            p.picker_count()
+        );
+    });
+}
+
+/// 011 T2: a pure scroll rebuilds neither the list's items nor its size
+/// table. The page caches the pair behind the groups generation, so the
+/// first queue frame builds exactly once (`DATALIST_SIZES_BUILT` is the
+/// size-table build counter — items and sizes are built together inside
+/// `DataListCache::get_or_build`) and wheel/repaint frames reuse it.
+#[gpui::test]
+fn queue_scroll_does_not_rebuild_items(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| seed_queue_thousands(conn, 2_000));
+    wait_until(cx, "2000 queue groups", |cx| queue_len(&shell, cx) == 2_000);
+    let before = crate::ui::widgets::DATALIST_SIZES_BUILT.with(|c| c.get());
+    // Showing the page renders it — one build of the items and the size
+    // table for the 2 000 groups.
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::ToCategorize, cx)));
+    draw_frame(cx, handle);
+    assert_eq!(
+        crate::ui::widgets::DATALIST_SIZES_BUILT.with(|c| c.get()) - before,
+        1,
+        "showing the queue builds the items and the size table exactly once"
+    );
+    // A real wheel over the list moves it…
+    let at = viewport_centre(bounds(cx, handle, "queue:list"));
+    wheel(cx, handle, at, 0., -400.);
+    draw_frame(cx, handle);
+    assert!(
+        f32::from(cx.update(|cx| shell.read(cx).queue_view.read(cx).scroll.offset().y)) < 0.,
+        "the list actually scrolled"
+    );
+    // …and an unrelated redraw follows: the groups did not change, so
+    // neither frame rebuilt the items or the size table.
+    cx.update(|cx| shell.update(cx, |_, cx| cx.notify()));
+    draw_frame(cx, handle);
+    assert_eq!(
+        crate::ui::widgets::DATALIST_SIZES_BUILT.with(|c| c.get()),
+        before + 1,
+        "scroll and repaint frames must rebuild neither the items nor the sizes"
+    );
 }
 
 /// 3.105: the To categorize buttons work after scrolling. The virtual
