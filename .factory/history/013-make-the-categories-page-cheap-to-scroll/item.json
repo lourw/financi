@@ -1,0 +1,364 @@
+{
+  "version": 1,
+  "id": 13,
+  "slug": "make-the-categories-page-cheap-to-scroll",
+  "title": "Make the Categories page cheap to scroll",
+  "kind": "perf",
+  "scope": "categories",
+  "priority": 2,
+  "status": "merged",
+  "park_reason": "",
+  "base": "282b0b5544e6f2720595c7bb5dc5966065a1cb33",
+  "created": 1795850105.7527869,
+  "updated": 1796316426.6993458,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Cache tree items and visible rules on the Categories page",
+      "covers": "AC1,AC4",
+      "deps": "",
+      "status": "verified",
+      "sha": "f4ba1373a832cf013fdec53005367e44eb8c287d",
+      "note": "Optimistic delete/move (and rollbacks) bump data_gen; 2 new repaint-while-pending tests + scroll-test nit; gate PASS.",
+      "fixes": 1
+    },
+    {
+      "n": 2,
+      "title": "Drop the per-row Shell update and add the categories perf test",
+      "covers": "AC2,AC3,AC4",
+      "deps": "T1",
+      "status": "dropped",
+      "sha": "105d37a9ae92e0db9e61812516023bb721a85fbd",
+      "note": "rescope: replaced by T3+T4; verifier timed out 4x (no VERDICT) chasing the ignored perf test; code itself complete since 25e5e95, gate PASS",
+      "fixes": 2
+    },
+    {
+      "n": 3,
+      "title": "Drop the per-row Shell update from Categories rule rows",
+      "covers": "AC2,AC4",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "5004920ae70b559d5c9bef1438e5c390184aa631",
+      "note": "HEAD already matched the packet — verified no per-row Shell update in the rule-list closure, gate PASS, recorded empty commit aea6ddf.",
+      "fixes": 0
+    },
+    {
+      "n": 4,
+      "title": "Add the 500-category scale config and the ignored categories scroll perf test",
+      "covers": "AC3,AC4",
+      "deps": "T3",
+      "status": "verified",
+      "sha": "2cdac5555d636350e230c555ff609a518abbe46d",
+      "note": "HEAD already matched the packet; zero changes, gate PASS, perf test verified structurally, ignored tests never run.",
+      "fixes": 1
+    }
+  ],
+  "usage": {
+    "runs": 33,
+    "cost_usd": 0,
+    "secs": 38467.869515649,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1795850105.7540832,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1795850105.7849324,
+      "kind": "doc",
+      "msg": "imported plan (2 tasks)"
+    },
+    {
+      "ts": 1795850105.7875297,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1795970521.7765772,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1795971131.4606802,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1795974192.6840475,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1795974199.6144614,
+      "task": 1,
+      "kind": "commit",
+      "msg": "759f1062 4 files changed, 251 insertions(+), 53 deletions(-)"
+    },
+    {
+      "ts": 1795974923.4263387,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1795974939.326979,
+      "task": 1,
+      "kind": "task",
+      "msg": "failed: Optimistic delete/move mutate tree state without bumping `data_gen`, so the fingerprinted cache renders stale rows (deleted node stays visible; moved node never re-parents until the DB refresh) — `categories/mod.rs:661,702"
+    },
+    {
+      "ts": 1795978735.8621535,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1795978747.587691,
+      "task": 1,
+      "kind": "commit",
+      "msg": "f4ba1373 3 files changed, 146 insertions(+), 2 deletions(-)"
+    },
+    {
+      "ts": 1795979358.776734,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1795979373.4400897,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1795983209.930602,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1795983216.7810867,
+      "task": 2,
+      "kind": "commit",
+      "msg": "25e5e950 5 files changed, 190 insertions(+), 57 deletions(-)"
+    },
+    {
+      "ts": 1795984260.5161867,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: verifier returned no VERDICT block"
+    },
+    {
+      "ts": 1795984769.584918,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1795984778.106547,
+      "task": 2,
+      "kind": "commit",
+      "msg": "ca9a5130"
+    },
+    {
+      "ts": 1795985556.5893338,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: verifier returned no VERDICT block"
+    },
+    {
+      "ts": 1795986599.2278557,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1795986613.6094856,
+      "task": 2,
+      "kind": "commit",
+      "msg": "282b0b55"
+    },
+    {
+      "ts": 1795987240.3870723,
+      "task": 2,
+      "kind": "task",
+      "msg": "blocked: still failing after 2 fix rounds: verifier returned no VERDICT block"
+    },
+    {
+      "ts": 1795987240.3935304,
+      "kind": "status",
+      "msg": "parked (T2 still failing after 2 fix rounds: verifier returned no VERDICT block)"
+    },
+    {
+      "ts": 1796013436.3831568,
+      "kind": "status",
+      "msg": "ready (unparked)"
+    },
+    {
+      "ts": 1796295987.4559214,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1796295987.4842021,
+      "task": 2,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/tests/perf.rs:225-242` → `crates/financi/src/ui/tests/perf.rs:270-287`"
+    },
+    {
+      "ts": 1796296363.6372652,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796296379.4520156,
+      "task": 2,
+      "kind": "commit",
+      "msg": "8d34462d"
+    },
+    {
+      "ts": 1796299576.7228754,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: verifier returned no VERDICT block"
+    },
+    {
+      "ts": 1796299950.8883207,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796299992.0896826,
+      "task": 2,
+      "kind": "commit",
+      "msg": "105d37a9"
+    },
+    {
+      "ts": 1796303427.0449765,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: verifier returned no VERDICT block"
+    },
+    {
+      "ts": 1796308076.7102013,
+      "task": 2,
+      "kind": "task",
+      "msg": "dropped: rescope: replaced by T3+T4; verifier timed out 4x (no VERDICT) chasing the ignored perf test; code itself complete since 25e5e95, gate PASS"
+    },
+    {
+      "ts": 1796308076.712751,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796308104.8725817,
+      "task": 3,
+      "kind": "task",
+      "msg": "added: Drop the per-row Shell update from Categories rule rows"
+    },
+    {
+      "ts": 1796308104.875293,
+      "kind": "status",
+      "msg": "building (tasks reopened)"
+    },
+    {
+      "ts": 1796308146.2432117,
+      "task": 4,
+      "kind": "task",
+      "msg": "added: Add the 500-category scale config and the ignored categories scroll perf test"
+    },
+    {
+      "ts": 1796308184.6462777,
+      "kind": "item",
+      "msg": "rescoped: T2's code was complete and gate-green since 25e5e95; it failed only because the verifier timed out (~1 h) trying to execute the ignored scale perf test, so it is replaced by T3 (render change, AC2) and T4 (seed config + perf test, AC3) with an explicit never-run-ignored-tests verification "
+    },
+    {
+      "ts": 1796308439.6226783,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796308447.3536832,
+      "task": 3,
+      "kind": "commit",
+      "msg": "5004920a"
+    },
+    {
+      "ts": 1796310034.6405642,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796310042.776018,
+      "task": 3,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796310277.9490848,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796310287.3664198,
+      "task": 4,
+      "kind": "commit",
+      "msg": "daab65c5"
+    },
+    {
+      "ts": 1796313588.1813853,
+      "task": 4,
+      "kind": "task",
+      "msg": "failed: verifier returned no VERDICT block"
+    },
+    {
+      "ts": 1796314125.3115416,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796314157.8988597,
+      "task": 4,
+      "kind": "commit",
+      "msg": "2cdac555"
+    },
+    {
+      "ts": 1796315981.8585951,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796316019.6637983,
+      "task": 4,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796316019.6664672,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796316350.9235976,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1796316426.700864,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

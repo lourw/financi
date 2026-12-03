@@ -674,39 +674,13 @@ mod render;
 mod rows;
 
 // Re-exports keeping the paths the rest of `ui` uses unchanged by the S1
-// split: `pattern_preview_block` is public to `ui` as before, and the row
-// builders back the `Shell` wrappers at the bottom of this file.
-pub(in crate::ui) use self::rows::pattern_preview_block;
-use self::rows::{rule_editor_row, rule_row};
+// split: `pattern_preview_block` is public to `ui` as before, and since
+// 13.2 so are the row builders — the Categories page paints the shared
+// rule rows straight from the Rules page entity, without a `Shell`
+// wrapper (or a `Shell` update) per row.
+pub(in crate::ui) use self::rows::{pattern_preview_block, rule_editor_row, rule_row};
 
 impl Shell {
-    /// 3.80: thin wrappers over the free row builders — the Categories
-    /// page paints the shared rule rows from the Rules page's state (the
-    /// `rules` module docs). 3.49: `uses` and `subcat` come from the
-    /// Categories page, which mirrors the catalog itself.
-    pub(super) fn rule_row(
-        &self,
-        rule: &Rule,
-        muted: Hsla,
-        uses: usize,
-        subcat: Option<SharedString>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let entity = &self.rules_page;
-        rule_row(rule, muted, uses, subcat, entity.read(cx), entity)
-    }
-
-    pub(super) fn rule_editor_row(
-        &self,
-        rule: &Rule,
-        muted: Hsla,
-        danger: Hsla,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let entity = &self.rules_page;
-        rule_editor_row(rule, muted, danger, entity.read(cx), entity, cx)
-    }
-
     /// 3.53: Add rule on the Categories page. A selected subcategory is
     /// the target — nothing to pick. A parent needs the row's picker:
     /// rules must target a child (`ensure_assignable`), so no pick is an

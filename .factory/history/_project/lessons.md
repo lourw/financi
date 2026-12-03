@@ -6,3 +6,4 @@
 - Trim cargo output: pipe through `grep -E '^(error|warning|test result|failures:|---- )' -A 10 | head -120`.
 - Several queued items add migrations. Take the next free number in `crates/financi-db/migrations/` at build time; if a merged item already took it, renumber yours (never edit a migration that merged).
 - Views and seeded tests must not read the wall clock directly: route "today" through a pinable function (e.g. `DashboardState::today()`) so date-relative fixtures can't rot or time out.
+- Never run `#[ignore]`d scale perf tests to verify a task (the gate never runs them): verify them structurally — correct seed config, both lists wheel, `report(.., FRAME)` — and leave execution to the documented release command.

@@ -1,7 +1,6 @@
 //! The Categories page's view tree: header, new-category form, tree
 //! panel and detail panel with its rule list.
 
-use super::mutations::TreeListRow;
 use super::*;
 impl Render for CategoriesPage {
     /// The Categories page (3.23's layout): header, the new-category form,
@@ -50,35 +49,10 @@ impl Render for CategoriesPage {
         // map is the Catalog's, built once per categories reload.
         let palette = category_palette(cx.theme());
         let colors = self.catalog.read(cx).cat_colors();
-        let mut rows: Vec<TreeListRow> = Vec::new();
-        for parent in &self.tree {
-            rows.push(TreeListRow {
-                id: parent.id,
-                name: parent.name.clone().into(),
-                depth: 0,
-                is_system: parent.is_system,
-                count: self.node_count(parent),
-            });
-            for child in &parent.children {
-                rows.push(TreeListRow {
-                    id: child.id,
-                    name: child.name.clone().into(),
-                    depth: 1,
-                    is_system: child.is_system,
-                    count: self.node_count(child),
-                });
-            }
-        }
-        let tree_rows: Rc<Vec<TreeListRow>> = Rc::new(rows);
-        let tree_items: Vec<DataItem> = tree_rows
-            .iter()
-            .enumerate()
-            .map(|(ix, row)| DataItem::Row {
-                id: ix,
-                selected: self.selected_category == Some(row.id),
-                selector: format!("cat:tree-row:{}", row.id),
-            })
-            .collect();
+        // 13.1: the rows and their `DataItem`s are cached — rebuilt only
+        // when the tree, the counts or the selection move (see
+        // [`Self::tree_items_mut`]); a scroll reuses the same `Rc`s.
+        let (tree_rows, tree_items) = self.tree_items_mut();
         let click_rows = Rc::clone(&tree_rows);
         // 3.23: the tree lives in its own bordered panel beside the detail
         // panel (ui-conventions, *Pages*); `flex_none` keeps the fixed
@@ -89,7 +63,7 @@ impl Render for CategoriesPage {
             .w(px(300.))
             .debug_selector(|| "cat:tree-panel".into())
             .child(
-                DataList::new(
+                DataList::with_items(
                     cx.entity(),
                     vec![
                         DataCol::new("Category tree", Col::Flex, ColAlign::Left),
@@ -179,7 +153,10 @@ impl Render for CategoriesPage {
         // 3.53: the parent-scoped add-rule picker is the scaffold's entity
         // (`sync_cat_rule_picker` feeds it); the page only renders it.
         let cat_rule_target = shell.read(cx).categories_page.cat_rule_target.clone();
-        let visible = Rc::new(self.visible_rules());
+        // 13.1: the visible rules and their row sizes come from the page's
+        // fingerprinted cache — a frame that changes nothing (a scroll)
+        // rebuilds neither (see [`Self::rule_rows_mut`]).
+        let (visible, rule_sizes) = self.rule_rows_mut(editing, edit_error, preview_extra);
         // 3.49: when the selection is a parent, each rule from one of its
         // subcategories carries that child's name as a tag inside its
         // Pattern column; a subcategory selection paints no tags (the
@@ -195,26 +172,6 @@ impl Render for CategoriesPage {
                     .collect()
             })
             .unwrap_or_default();
-        let rule_sizes = Rc::new(
-            visible
-                .iter()
-                .map(|r| {
-                    if Some(r.id) == editing {
-                        // 3.48: the editor's reserved height is shared
-                        // with the Rules page (see `RULE_EDITOR_H`);
-                        // 3.103 adds the preview block's height.
-                        let h = if edit_error {
-                            RULE_EDITOR_ERROR_H
-                        } else {
-                            RULE_EDITOR_H
-                        };
-                        size(px(0.), px(h + preview_extra))
-                    } else {
-                        size(px(0.), px(24.))
-                    }
-                })
-                .collect::<Vec<_>>(),
-        );
 
         // 3.103: the add form's match summary, in the form's second line at
         // the right; while a row's editor is open the preview belongs to it
@@ -909,12 +866,13 @@ impl Render for CategoriesPage {
                                                     ),
                                             ),
                                     );
-                                // 3.81: the rows are `Shell`'s renderers —
-                                // the same `rule_row` / `rule_editor_row`
-                                // the Rules page draws — through the
-                                // transitional handle, so one rule is one
+                                // 13.2: the rows are the shared row
+                                // builders the Rules page draws too —
+                                // free functions over the Rules page
+                                // entity, so a row build never takes
+                                // `Shell`'s write lock; one rule is one
                                 // row on both pages.
-                                let rule_shell = shell.clone();
+                                let rule_page = self.rules_page.clone();
                                 section.child(heading).child(
                                     // 3.26: the rule list's scrollbar — a
                                     // relative wrapper with the bar as an
@@ -933,6 +891,12 @@ impl Render for CategoriesPage {
                                                 "rule-list",
                                                 rule_sizes,
                                                 move |this, range, _window, cx| {
+                                            // 13.2: the Rules page entity is
+                                            // read once per build (and the
+                                            // editor state rides in from the
+                                            // frame's `editing` read) — a row
+                                            // never takes `Shell`'s lock.
+                                            let page = rule_page.read(cx);
                                             let rows: Vec<AnyElement> = visible
                                                 .iter()
                                                 .skip(range.start)
@@ -947,22 +911,25 @@ impl Render for CategoriesPage {
                                                         this.uses.get(&r.id).copied().unwrap_or(0);
                                                     let subcat =
                                                         subcat_tags.get(&r.category_id).cloned();
-                                                    rule_shell.update(cx, |shell, cx| {
-                                                        if shell
-                                                            .rules_page
-                                                            .read(cx)
-                                                            .editing_rule
-                                                            == Some(r.id)
-                                                        {
-                                                            shell.rule_editor_row(
-                                                                r, muted, danger, cx,
-                                                            )
-                                                        } else {
-                                                            shell.rule_row(
-                                                                r, muted, uses, subcat, cx,
-                                                            )
-                                                        }
-                                                    })
+                                                    if editing == Some(r.id) {
+                                                        rule_editor_row(
+                                                            r,
+                                                            muted,
+                                                            danger,
+                                                            page,
+                                                            &rule_page,
+                                                            cx,
+                                                        )
+                                                    } else {
+                                                        rule_row(
+                                                            r,
+                                                            muted,
+                                                            uses,
+                                                            subcat,
+                                                            page,
+                                                            &rule_page,
+                                                        )
+                                                    }
                                                 })
                                                 .collect();
                                             #[cfg(test)]

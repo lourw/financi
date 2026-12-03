@@ -353,6 +353,128 @@ fn a_refused_move_rolls_the_node_back_and_shows_an_error(cx: &mut TestAppContext
     .expect("the trigger job ran")
     .expect("the trigger is dropped");
 }
+/// 13.1 fix: the optimistic Delete bumps the catalog generation, so the very
+/// next frame rebuilds both cached lists — while the DB write is still in
+/// flight the deleted node's tree row and the re-pointed rule's row stop
+/// painting. Before the bump the `(data_gen, selection)` fingerprint was
+/// unchanged by the optimistic edit, so the frame answered from the
+/// pre-delete cache and the dead rows stayed on screen until the refresh.
+#[gpui::test]
+fn an_optimistic_delete_repaints_without_the_deleted_rows(cx: &mut TestAppContext) {
+    let (handle, shell, rule, first, second) = open_rule_fixture(cx);
+    // Warm both caches on the child: its tree row paints, and so does the
+    // rule that targets it.
+    with_window(cx, handle, |window, cx| {
+        shell.update(cx, |s, cx| s.select_category(first, window, cx));
+    });
+    cx.run_until_parked();
+    draw_frame(cx, handle);
+    let (tree_built, rule_built) = shell.read_with(cx, |s, app| {
+        let p = s.categories_view.read(app);
+        (p.tree_items_built.get(), p.rule_items_built.get())
+    });
+    assert!(
+        paints(cx, handle, format!("cat:tree-row:{first}"))
+            && paints(cx, handle, format!("cat:rule-row:{rule}")),
+        "before the delete both rows paint"
+    );
+    // Arm and confirm (reassign to `second`). The executor stays parked
+    // after the confirming click: only the optimistic mirror exists.
+    with_window(cx, handle, |window, cx| {
+        shell.update(cx, |s, cx| s.arm_delete_category(window, cx));
+        s_select(&shell, cx, second, window);
+        shell.update(cx, |s, cx| s.arm_delete_category(window, cx));
+    });
+    draw_frame(cx, handle);
+    cx.update(|cx| {
+        let p = shell.read(cx).categories_view.read(cx);
+        assert_eq!(
+            p.cat_pending,
+            Some(PendingCatWrite::Delete),
+            "the write is still running: this frame is the optimistic window"
+        );
+        assert!(
+            p.tree_items_built.get() > tree_built && p.rule_items_built.get() > rule_built,
+            "the optimistic delete rebuilt both caches: {} tree / {} rules",
+            p.tree_items_built.get(),
+            p.rule_items_built.get()
+        );
+    });
+    assert!(
+        !paints(cx, handle, format!("cat:tree-row:{first}")),
+        "the deleted node's row left the painted tree at once"
+    );
+    assert!(
+        !paints(cx, handle, format!("cat:rule-row:{rule}")),
+        "the re-pointed rule left the selected category's rule list at once"
+    );
+    wait_idle(cx, &shell);
+}
+/// 13.1 fix: the optimistic Move bumps the catalog generation, so the next
+/// frame repaints the moved node under its new parent — 3.54's "the node
+/// re-parents in the tree at once" was invisible until the DB round-trip
+/// landed, because the unchanged fingerprint kept the cached tree rows.
+#[gpui::test]
+fn an_optimistic_move_repaints_the_node_under_its_new_parent(cx: &mut TestAppContext) {
+    let (handle, shell, _rule, first, second) = open_rule_fixture(cx);
+    add_parent(cx, handle, &shell, "Home");
+    with_window(cx, handle, |window, cx| {
+        shell.update(cx, |s, cx| s.select_category(first, window, cx));
+    });
+    cx.run_until_parked();
+    draw_frame(cx, handle);
+    let tree_built = shell.read_with(cx, |s, app| {
+        let p = s.categories_view.read(app);
+        p.tree_items_built.get()
+    });
+    with_window(cx, handle, |window, cx| {
+        let home_ix = {
+            let s = shell.read(cx);
+            let drinks = s.categories.iter().find(|p| p.name == "Drinks").unwrap().id;
+            s.categories
+                .iter()
+                .filter(|p| p.kind == CategoryKind::Expense && p.id != drinks)
+                .position(|p| p.name == "Home")
+                .unwrap()
+        };
+        shell.update(cx, |s, cx| {
+            s.categories_view.update(cx, |p, cx| {
+                p.move_target.update(cx, |sel, cx| {
+                    sel.set_selected_index(
+                        Some(gpui_kit::component::IndexPath::new(home_ix)),
+                        window,
+                        cx,
+                    );
+                })
+            });
+            s.move_child_to_selected_parent(window, cx);
+        });
+    });
+    draw_frame(cx, handle);
+    cx.update(|cx| {
+        let p = shell.read(cx).categories_view.read(cx);
+        assert_eq!(
+            p.cat_pending,
+            Some(PendingCatWrite::Move),
+            "the write is still running: this frame is the optimistic window"
+        );
+        assert!(
+            p.tree_items_built.get() > tree_built,
+            "the optimistic move rebuilt the tree items: {}",
+            p.tree_items_built.get()
+        );
+    });
+    // The painted order proves it: parents list alphabetically, so the
+    // moved node now paints under Home — below the sibling still under
+    // Drinks. (The stale cache painted it above, in its old position.)
+    let first_y = centre_y(cx, handle, format!("cat:tree-row:{first}"));
+    let second_y = centre_y(cx, handle, format!("cat:tree-row:{second}"));
+    assert!(
+        first_y > second_y,
+        "First (moved under Home) paints below Second (still under Drinks)"
+    );
+    wait_idle(cx, &shell);
+}
 /// 3.12: with thousands of categories and rules the Categories page must
 /// still render, and the virtualized lists must build only the visible
 /// rows, not all 4,000 / 2,000.
@@ -496,6 +618,99 @@ fn the_category_tree_keeps_its_scroll_offset(cx: &mut TestAppContext) {
         );
     });
 }
+/// 13.1: the tree items and the selected category's rules are cached —
+/// wheel-scrolling either list re-paints rows but rebuilds neither item
+/// list, while a new selection (a real input) rebuilds the rule list.
+#[gpui::test]
+fn categories_scroll_does_not_rebuild(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_thousands);
+    wait_until(cx, "2001 category parents", |cx| {
+        shell.read(cx).categories.len() == 2_001
+    });
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Categories, cx)));
+    // All 2,000 seeded rules sit under "Cat 0000", so both lists overflow.
+    select_parent(cx, handle, &shell, "Cat 0000");
+    draw_frame(cx, handle);
+    let (tree_built, rule_built) = shell.read_with(cx, |s, app| {
+        let p = s.categories_view.read(app);
+        (p.tree_items_built.get(), p.rule_items_built.get())
+    });
+    assert!(tree_built >= 1 && rule_built >= 1, "both lists built once");
+    // Wheel-scroll the tree to the bottom: rows repaint, items do not move.
+    for _ in 0..40 {
+        let centre = cx.update(|cx| {
+            viewport_centre(shell.read(cx).categories_view.read(cx).tree_scroll.bounds())
+        });
+        wheel(cx, handle, centre, 0., -2_000.);
+        draw_frame(cx, handle);
+    }
+    cx.update(|cx| {
+        let s = shell.read(cx);
+        assert!(
+            s.categories_view.read(cx).tree_scroll.offset().y < px(0.),
+            "the tree actually scrolled"
+        );
+        let p = s.categories_view.read(cx);
+        assert_eq!(
+            p.tree_items_built.get(),
+            tree_built,
+            "scrolling the tree rebuilt no items"
+        );
+        assert_eq!(
+            p.rule_items_built.get(),
+            rule_built,
+            "scrolling the tree rebuilt no rules"
+        );
+    });
+    // Wheel-scroll the rule list: same, for both lists.
+    for _ in 0..10 {
+        let centre = cx.update(|cx| {
+            viewport_centre(shell.read(cx).categories_view.read(cx).rule_scroll.bounds())
+        });
+        wheel(cx, handle, centre, 0., -2_000.);
+        draw_frame(cx, handle);
+    }
+    cx.update(|cx| {
+        let s = shell.read(cx);
+        assert!(
+            s.categories_view.read(cx).rule_scroll.offset().y < px(0.),
+            "the rule list actually scrolled"
+        );
+        let p = s.categories_view.read(cx);
+        assert_eq!(
+            p.tree_items_built.get(),
+            tree_built,
+            "scrolling the rule list rebuilt no tree items"
+        );
+        assert_eq!(
+            p.rule_items_built.get(),
+            rule_built,
+            "scrolling the rule list rebuilt no rules"
+        );
+    });
+    // A real input — selecting another category — does rebuild the rules.
+    let other = cx.update(|cx| {
+        let s = shell.read(cx);
+        s.categories[1].id
+    });
+    with_window(cx, handle, |window, cx| {
+        shell.update(cx, |s, cx| s.select_category(other, window, cx));
+    });
+    draw_frame(cx, handle);
+    let (tree_now, rules_now) = shell.read_with(cx, |s, app| {
+        let p = s.categories_view.read(app);
+        (p.tree_items_built.get(), p.rule_items_built.get())
+    });
+    assert!(
+        rules_now > rule_built,
+        "a new selection rebuilt the rule list"
+    );
+    assert!(
+        tree_now > tree_built,
+        "a new selection rebuilt the tree items too — the selection is in its fingerprint"
+    );
+}
+
 /// 3.26: while the tree overflows, the list shows a scrollbar inside its
 /// right edge and the rows stop short of it; `set_offset` moves the rows
 /// and the offset survives an unrelated `cx.notify()`.

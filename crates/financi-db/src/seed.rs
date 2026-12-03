@@ -278,6 +278,10 @@ pub fn seed(conn: &mut Connection, end: NaiveDate, months: u32) -> Result<SeedSu
 pub struct ScaleConfig {
     /// Total rules: 80 % substring, 20 % regex, overlapping on purpose.
     pub rules: u32,
+    /// Total categories (parents + children), at least the 80-category
+    /// base shape; larger values append generated parent groups (see
+    /// [`seed_scaled`]).
+    pub categories: u32,
     /// Transactions spread over `years`.
     pub transactions: u32,
     pub years: u32,
@@ -287,6 +291,7 @@ pub struct ScaleConfig {
 /// 10 years (~10 000 a year, the user's expectation).
 pub const LARGE: ScaleConfig = ScaleConfig {
     rules: 1_000,
+    categories: 80,
     transactions: 100_000,
     years: 10,
 };
@@ -295,8 +300,19 @@ pub const LARGE: ScaleConfig = ScaleConfig {
 /// volume against a few hundred rules.
 pub const YEAR: ScaleConfig = ScaleConfig {
     rules: 300,
+    categories: 80,
     transactions: 10_000,
     years: 1,
+};
+
+/// The 013 shape: 500 categories against the same 1 000 rules and rows —
+/// a tree long enough that scrolling it, not the rule count, is the
+/// Categories page's cost.
+pub const MANY_CATEGORIES: ScaleConfig = ScaleConfig {
+    rules: 1_000,
+    categories: 500,
+    transactions: 100_000,
+    years: 10,
 };
 
 /// The scale fixture's categories: 15 parents, 65 children, 80 in total.
@@ -467,8 +483,10 @@ fn scale_description(b: u32, rng: &mut Rng) -> String {
     format!("{brand} {suffix} #{num} {city}")
 }
 
-/// Fill an empty database with the 3.55 scale shape: 80 categories (15
-/// parents), `cfg.rules` overlapping rules (80 % substring, 20 % regex) and
+/// Fill an empty database with the 3.55 scale shape: `cfg.categories`
+/// categories (the 80-category base — 15 parents — plus, for larger
+/// shapes, generated "Category Group N" parents with four children each),
+/// `cfg.rules` overlapping rules (80 % substring, 20 % regex) and
 /// `cfg.transactions` synthetic transactions over `cfg.years` years,
 /// categorized by those rules. Everything derives from a fixed PRNG seed,
 /// so the rows are identical on every run. Only synthetic data.
@@ -476,6 +494,10 @@ pub fn seed_scaled(conn: &mut Connection, end: NaiveDate, cfg: ScaleConfig) -> R
     assert!(
         cfg.rules >= 5 && cfg.rules.is_multiple_of(5),
         "one substring group and one regex rule per brand: rules must be a positive multiple of 5"
+    );
+    assert!(
+        cfg.categories >= 80,
+        "the scale shape starts at the 80-category base"
     );
     let brands = cfg.rules / 5;
     let tx = conn.transaction()?;
@@ -517,8 +539,41 @@ pub fn seed_scaled(conn: &mut Connection, end: NaiveDate, cfg: ScaleConfig) -> R
     assert_eq!(
         child_ids.len(),
         child_names.len(),
-        "scale categories: 65 non-system children"
+        "scale categories: 65 non-system base children"
     );
+    // 013: larger shapes extend the tree to `cfg.categories` with
+    // generated groups — a "Category Group N" parent plus up to four
+    // "… Item M" children. The insert runs after the id capture above,
+    // so rules keep targeting the base children: an extended shape
+    // stretches the tree, not the rule spread.
+    let mut extra = cfg.categories - categories as u32; // 0 past the base 80
+    let mut group = 0u32;
+    while extra > 0 {
+        group += 1;
+        let take = extra.min(5); // one parent plus up to four children
+        tx.execute(
+            "INSERT INTO categories (name, parent_id, kind) VALUES (?1, NULL, ?2)",
+            params![
+                format!("Category Group {group}"),
+                CategoryKind::Expense.as_str()
+            ],
+        )?;
+        let parent_id = tx.last_insert_rowid();
+        categories += 1;
+        extra -= 1;
+        for m in 1..take {
+            tx.execute(
+                "INSERT INTO categories (name, parent_id, kind) VALUES (?1, ?2, ?3)",
+                params![
+                    format!("Category Group {group} Item {m}"),
+                    parent_id,
+                    CategoryKind::Expense.as_str()
+                ],
+            )?;
+            categories += 1;
+            extra -= 1;
+        }
+    }
 
     // Rules, inserted directly (one pass; add_rule would re-run the rules
     // once per rule).
@@ -751,6 +806,7 @@ mod tests {
     fn scale_seed_shape_and_determinism() {
         let (conn, s) = scale_seeded(ScaleConfig {
             rules: 50,
+            categories: 80,
             transactions: 500,
             years: 1,
         });
@@ -799,6 +855,7 @@ mod tests {
 
         let (other, _) = scale_seeded(ScaleConfig {
             rules: 50,
+            categories: 80,
             transactions: 500,
             years: 1,
         });
@@ -812,6 +869,51 @@ mod tests {
                 .collect()
         };
         assert_eq!(raw(&conn), raw(&other), "the scale seed is deterministic");
+    }
+
+    /// 013: a bigger `categories` extends the base shape with generated
+    /// groups — a "Category Group N" parent and its four children — and
+    /// the rules keep targeting the base children.
+    #[test]
+    fn scale_seed_extends_categories_with_generated_groups() {
+        let (conn, s) = scale_seeded(ScaleConfig {
+            rules: 50,
+            categories: 500,
+            transactions: 5,
+            years: 1,
+        });
+        assert_eq!(s.categories, 500, "the config's total is seeded");
+        let parents: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM categories WHERE parent_id IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            parents, 100,
+            "15 base + 84 generated groups + Transfers from 0002"
+        );
+        let generated_children: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM categories WHERE name LIKE 'Category Group% Item%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(generated_children, 336, "four children per group");
+        let generated_with_rules: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM category_rules r JOIN categories c ON r.category_id = c.id \
+                 WHERE c.name LIKE 'Category Group%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            generated_with_rules, 0,
+            "rules keep targeting the base children"
+        );
     }
 
     /// 3.55: the rules overlap on purpose — shorter patterns are contained

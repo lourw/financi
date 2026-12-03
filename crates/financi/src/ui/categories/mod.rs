@@ -28,6 +28,7 @@
 use super::*;
 use crate::ui::page::{Cancel, PageEntity, PageEvent, watch_catalog};
 use crate::ui::widgets::*;
+use mutations::TreeListRow;
 // 3.51: `Button::selected` — the open form's title-row button reads as
 // selected. `ui/mod.rs` re-exports the other component traits; this one
 // is imported here (the module-level import list belongs to the shell).
@@ -109,6 +110,11 @@ pub(in crate::ui) enum PendingCatWrite {
     Move,
     Delete,
 }
+
+/// 13.1: the rule list cache's fingerprint — the catalog generation, the
+/// selection, the sort toggle, and the editor state the row sizes follow
+/// (the open editor row, its validation error, the preview's height).
+type RulesFingerprint = (u64, Option<i64>, bool, Option<i64>, bool, f32);
 
 /// 21 T6: the row cap of the detail's Transactions region — the
 /// `limit` handed to `list_category_transactions`, so a huge category
@@ -212,6 +218,27 @@ pub(in crate::ui) struct CategoriesPage {
     /// page (see the task's note on why per-render handles snap back).
     pub(in crate::ui) tree_scroll: VirtualListScrollHandle,
     pub(in crate::ui) rule_scroll: VirtualListScrollHandle,
+    /// 13.1: bumped by `apply` when the catalog mirrors move — the
+    /// fingerprint component covering `tree`, `counts`, `rules` and
+    /// `uses` (the Rules page's 3.85 `rules_gen`). 13.1 fix: the 3.54
+    /// optimistic helpers and their failure-path rollbacks bump it too —
+    /// they move the same mirror outside `apply`.
+    data_gen: u64,
+    /// 13.1: the cached tree lines (the Rules page's 3.85 pattern): the
+    /// flattened rows and the list's `DataItem`s, rebuilt only when the
+    /// fingerprint — `(data_gen, selected_category)` — moves; every other
+    /// frame reuses the same `Rc`s, so a scroll rebuilds nothing.
+    tree_rows_cache: Option<Rc<Vec<TreeListRow>>>,
+    tree_items_cache: Option<Rc<Vec<DataItem>>>,
+    tree_items_fp: Option<(u64, Option<i64>)>,
+    /// 13.1: the cached rule list of the detail pane: the selected
+    /// category's visible rules and their row heights, keyed by the
+    /// selection, the catalog generation and the sort toggle, plus the
+    /// editor state the sizes depend on (the open editor row, its
+    /// validation error and the preview's extra height).
+    visible_rules_cache: Option<Rc<Vec<Rule>>>,
+    rule_sizes_cache: Option<Rc<Vec<Size<Pixels>>>>,
+    rules_fp: Option<RulesFingerprint>,
     /// The counters the scaffold owns and the rules tests read (3.81);
     /// `share_counters` points these at the shell's copies.
     #[cfg(test)]
@@ -222,6 +249,12 @@ pub(in crate::ui) struct CategoriesPage {
     rule_rows_built: Rc<std::cell::Cell<usize>>,
     #[cfg(test)]
     rule_range: Rc<std::cell::Cell<(usize, usize)>>,
+    /// 13.1: how many times each item cache was actually rebuilt — the
+    /// scroll tests pin that a frame changing nothing rebuilds neither.
+    #[cfg(test)]
+    pub(in crate::ui) tree_items_built: std::cell::Cell<usize>,
+    #[cfg(test)]
+    pub(in crate::ui) rule_items_built: std::cell::Cell<usize>,
 }
 
 impl EventEmitter<PageEvent> for CategoriesPage {}
@@ -267,6 +300,8 @@ impl PageEntity for CategoriesPage {
         self.counts = counts;
         self.rules = rules;
         self.uses = uses;
+        // 13.1: the item caches' catalog inputs just moved.
+        self.data_gen += 1;
         // 3.54: a new shared picker list lands in `render`, where the
         // window for `set_items` exists — a hidden page only flags it
         // (the queue page's 3.19/3.83 pattern).
@@ -380,6 +415,13 @@ impl CategoriesPage {
             cat_error: None,
             tree_scroll: VirtualListScrollHandle::new(),
             rule_scroll: VirtualListScrollHandle::new(),
+            data_gen: 0,
+            tree_rows_cache: None,
+            tree_items_cache: None,
+            tree_items_fp: None,
+            visible_rules_cache: None,
+            rule_sizes_cache: None,
+            rules_fp: None,
             #[cfg(test)]
             tree_rows_built: Rc::new(std::cell::Cell::new(0)),
             #[cfg(test)]
@@ -388,6 +430,10 @@ impl CategoriesPage {
             rule_rows_built: Rc::new(std::cell::Cell::new(0)),
             #[cfg(test)]
             rule_range: Rc::new(std::cell::Cell::new((0, 0))),
+            #[cfg(test)]
+            tree_items_built: std::cell::Cell::new(0),
+            #[cfg(test)]
+            rule_items_built: std::cell::Cell::new(0),
         }
     }
 
@@ -461,6 +507,108 @@ impl CategoriesPage {
             }
         });
         rules
+    }
+
+    /// 13.1: the tree panel's lines, cached between renders (the Rules
+    /// page's 3.85 pattern): [`Self::tree`] flattened parents-then-
+    /// children with counts, plus the `DataItem`s the shared list draws.
+    /// The fingerprint — the catalog generation and the selection — reads
+    /// cheaply, so a frame that changes nothing (a scroll, an unrelated
+    /// notify) reuses the same `Rc`s and builds nothing.
+    fn tree_items_mut(&mut self) -> (Rc<Vec<TreeListRow>>, Rc<Vec<DataItem>>) {
+        let fp = (self.data_gen, self.selected_category);
+        if self.tree_items_fp.as_ref() != Some(&fp) {
+            let mut rows: Vec<TreeListRow> = Vec::new();
+            for parent in &self.tree {
+                rows.push(TreeListRow {
+                    id: parent.id,
+                    name: parent.name.clone().into(),
+                    depth: 0,
+                    is_system: parent.is_system,
+                    count: self.node_count(parent),
+                });
+                for child in &parent.children {
+                    rows.push(TreeListRow {
+                        id: child.id,
+                        name: child.name.clone().into(),
+                        depth: 1,
+                        is_system: child.is_system,
+                        count: self.node_count(child),
+                    });
+                }
+            }
+            let items: Vec<DataItem> = rows
+                .iter()
+                .enumerate()
+                .map(|(ix, row)| DataItem::Row {
+                    id: ix,
+                    selected: self.selected_category == Some(row.id),
+                    selector: format!("cat:tree-row:{}", row.id),
+                })
+                .collect();
+            #[cfg(test)]
+            self.tree_items_built.set(self.tree_items_built.get() + 1);
+            self.tree_rows_cache = Some(Rc::new(rows));
+            self.tree_items_cache = Some(Rc::new(items));
+            self.tree_items_fp = Some(fp);
+        }
+        (
+            Rc::clone(self.tree_rows_cache.as_ref().unwrap()),
+            Rc::clone(self.tree_items_cache.as_ref().unwrap()),
+        )
+    }
+
+    /// 13.1: the detail pane's rule list — the selected category's
+    /// visible rules and their row heights — cached between renders like
+    /// [`Self::tree_items_mut`]. The fingerprint covers the catalog
+    /// generation, the selection and the sort toggle, plus the editor
+    /// state the sizes follow: the open editor row, whether its
+    /// validation error is open, and the preview block's extra height.
+    fn rule_rows_mut(
+        &mut self,
+        editing: Option<i64>,
+        edit_error: bool,
+        preview_extra: f32,
+    ) -> (Rc<Vec<Rule>>, Rc<Vec<Size<Pixels>>>) {
+        let fp = (
+            self.data_gen,
+            self.selected_category,
+            self.cat_rules_sort_by_uses,
+            editing,
+            edit_error,
+            preview_extra,
+        );
+        if self.rules_fp.as_ref() != Some(&fp) {
+            let visible = self.visible_rules();
+            // Rows are fixed height (24 px), except the one row the editor
+            // swapped in for, which reserves `RULE_EDITOR_H`
+            // (`RULE_EDITOR_ERROR_H` while a validation error is open)
+            // plus the preview block's height (3.103).
+            let sizes: Vec<Size<Pixels>> = visible
+                .iter()
+                .map(|r| {
+                    if Some(r.id) == editing {
+                        let h = if edit_error {
+                            RULE_EDITOR_ERROR_H
+                        } else {
+                            RULE_EDITOR_H
+                        };
+                        size(px(0.), px(h + preview_extra))
+                    } else {
+                        size(px(0.), px(24.))
+                    }
+                })
+                .collect();
+            #[cfg(test)]
+            self.rule_items_built.set(self.rule_items_built.get() + 1);
+            self.visible_rules_cache = Some(Rc::new(visible));
+            self.rule_sizes_cache = Some(Rc::new(sizes));
+            self.rules_fp = Some(fp);
+        }
+        (
+            Rc::clone(self.visible_rules_cache.as_ref().unwrap()),
+            Rc::clone(self.rule_sizes_cache.as_ref().unwrap()),
+        )
     }
 
     /// Point the detail pane at a category: the page's half (3.81), also
@@ -628,6 +776,12 @@ impl CategoriesPage {
                 r.category_id = reassign_to;
             }
         }
+        // 13.1 fix: the mirror moved outside `apply`, so the generation the
+        // item caches fingerprint on moves with it — without this the frame
+        // after the confirming click hits the pre-delete cache and keeps
+        // painting the dead row (and the re-pointed rule) until the DB
+        // round-trip's refresh lands.
+        self.data_gen += 1;
     }
 
     /// 3.54: the mirror's view of `move_child` — lift the child out of
@@ -646,6 +800,10 @@ impl CategoriesPage {
             }
         }
         let Some(child) = child else { return };
+        // 13.1 fix: the tree moved (the child is out of its old parent from
+        // here on), so the caches' generation moves too — see
+        // `remove_node_optimistically`.
+        self.data_gen += 1;
         if let Some(parent) = self.tree.iter_mut().find(|p| p.id == new_parent_id) {
             let ix = parent
                 .children

@@ -23,7 +23,7 @@ use super::*;
 /// 3.80: a free function over the page entity — the Categories page paints
 /// these rows from the Rules page's state (the module docs). The handlers
 /// update the entity directly, so they work from either page.
-pub(super) fn rule_row(
+pub(in crate::ui) fn rule_row(
     rule: &Rule,
     muted: Hsla,
     uses: usize,
@@ -386,7 +386,7 @@ fn preview_columns() -> Vec<DataCol> {
 /// preview of the editor's draft (that rule excluded), the same rows the
 /// Categories add-rule form shows. The row reserves [`RULE_EDITOR_H`] plus
 /// [`RulesPage::editor_preview_extra_h`].
-pub(super) fn rule_editor_row(
+pub(in crate::ui) fn rule_editor_row(
     rule: &Rule,
     muted: Hsla,
     danger: Hsla,

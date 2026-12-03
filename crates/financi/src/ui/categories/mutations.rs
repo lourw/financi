@@ -255,6 +255,9 @@ impl CategoriesPage {
                     Err(e) => {
                         // 3.54: roll the optimistic tree edit back.
                         this.tree = snapshot;
+                        // 13.1: the rollback is a mirror change too — the
+                        // cache the optimistic edit built must not answer.
+                        this.data_gen += 1;
                         this.cat_error = Some(e);
                     }
                 }
@@ -341,6 +344,9 @@ impl CategoriesPage {
                         this.tree = tree;
                         this.counts = counts;
                         this.rules = rules;
+                        // 13.1: the rollback is a mirror change too — the
+                        // cache the optimistic edit built must not answer.
+                        this.data_gen += 1;
                         this.cat_error = Some(e);
                     }
                 }

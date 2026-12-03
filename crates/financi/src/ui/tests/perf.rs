@@ -286,6 +286,52 @@ fn perf_rules_page_scrolls_at_1000(cx: &mut TestAppContext) {
     report("frame while wheeling 1 000 rules", &times, FRAME);
 }
 
+/// 013: the Categories page at 500 categories and 1 000 rules — wheeling
+/// the tree and the selected parent's rule list never blows a frame. The
+/// lists are virtual (a frame builds the visible rows only) and the rule
+/// rows take no `Shell` write lock, so a scroll frame costs what a
+/// repaint costs.
+#[gpui::test]
+#[ignore = "scale perf (3.55): cargo test --release -p financi --bin financi -- ui::tests::perf --ignored"]
+fn perf_categories_scroll_at_scale(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell_scaled(cx, financi_db::seed::MANY_CATEGORIES);
+    wait_idle(cx, &shell);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Categories, cx)));
+    wait_idle(cx, &shell);
+    settle(cx, handle);
+    // The tree: 500 rows in the left column; wheel down and paint.
+    let mut times = Vec::new();
+    for _ in 0..12 {
+        let at = cx.update(|cx| {
+            viewport_centre(shell.read(cx).categories_view.read(cx).tree_scroll.bounds())
+        });
+        wheel(cx, handle, at, 0., -400.);
+        let started = Instant::now();
+        draw_frame(cx, handle);
+        times.push(started.elapsed());
+    }
+    report("frame while wheeling 500 categories", &times, FRAME);
+    // The rule list: the first parent's children carry a sixth of the
+    // 1 000 rules (the seed spreads them round-robin), enough to scroll.
+    let parent = cx.update(|cx| shell.read(cx).categories[0].id);
+    with_window(cx, handle, |window, cx| {
+        shell.update(cx, |s, cx| s.select_category(parent, window, cx));
+    });
+    wait_idle(cx, &shell);
+    settle(cx, handle);
+    let mut times = Vec::new();
+    for _ in 0..12 {
+        let at = cx.update(|cx| {
+            viewport_centre(shell.read(cx).categories_view.read(cx).rule_scroll.bounds())
+        });
+        wheel(cx, handle, at, 0., -400.);
+        let started = Instant::now();
+        draw_frame(cx, handle);
+        times.push(started.elapsed());
+    }
+    report("frame while wheeling a category's rules", &times, FRAME);
+}
+
 /// 008 AC4: a host view for the shared-list scroll budget. Four text
 /// columns plus the actions column is the pages' shape; items and sizes
 /// are built once through [`DataListCache`] and fingerprinted by row
@@ -509,6 +555,7 @@ fn perf_summary_twenty_years(cx: &mut TestAppContext) {
         cx,
         financi_db::seed::ScaleConfig {
             rules: 300,
+            categories: 80,
             transactions: 100_000,
             years: 20,
         },
@@ -589,6 +636,7 @@ fn perf_summary_scrolls_twenty_years(cx: &mut TestAppContext) {
         cx,
         financi_db::seed::ScaleConfig {
             rules: 300,
+            categories: 80,
             transactions: 100_000,
             years: 20,
         },
