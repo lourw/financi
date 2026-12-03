@@ -13,7 +13,7 @@
 //! **median** is asserted, min/median/max all print.
 //!
 //! Budgets: a frame never exceeds 16 ms while interacting (table, rules
-//! list, the de-virtualized summary grid at a 20-year range), opening
+//! list, scrolling the summary grid at a 20-year range), opening
 //! the Categories/Rules pages paints within a frame, the main-thread
 //! apply of a refresh result stays under ~100 µs per loaded row (the
 //! page is 200 rows), and a dashboard filter change lands within 100 ms.
@@ -498,10 +498,10 @@ fn perf_rule_matches_scroll_at_scale(cx: &mut TestAppContext) {
     report("frame while wheeling 10 000+ matches", &times, FRAME);
 }
 
-/// The Summary panel is not virtualized (3.100): at an All-time range
-/// over a 20-year seed the grid is ~80 category rows × ~240 month
-/// columns. A frame of it must still hold the budget; this is the test
-/// that says what it actually costs.
+/// The Summary grid over a 20-year All-time range: ~80 category rows ×
+/// ~240 month columns. 009 windowed the grid both ways; a settled frame
+/// builds only the visible window and must still hold the budget — this
+/// is the test that says what it actually costs.
 #[gpui::test]
 #[ignore = "scale perf (3.55): cargo test --release -p financi --bin financi -- ui::tests::perf --ignored"]
 fn perf_summary_twenty_years(cx: &mut TestAppContext) {
@@ -534,11 +534,67 @@ fn perf_summary_twenty_years(cx: &mut TestAppContext) {
     report("frame painting 240-month summary", &times, FRAME);
 }
 
+/// 009 AC3: scrolling the windowed Summary grid at the 20-year range.
+/// Eight wheels down the panel's own scroller and eight across the month
+/// strip (directions alternate so no wheel parks at an end and measures
+/// a no-op); every frame re-places the row/column window and must hold
+/// the 16 ms budget.
+#[gpui::test]
+#[ignore = "scale perf (3.55): cargo test --release -p financi --bin financi -- ui::tests::perf --ignored"]
+fn perf_summary_scrolls_twenty_years(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell_scaled(
+        cx,
+        financi_db::seed::ScaleConfig {
+            rules: 300,
+            transactions: 100_000,
+            years: 20,
+        },
+    );
+    wait_idle(cx, &shell);
+    let dash = cx.update(|cx| dash(cx, &shell));
+    with_window(cx, handle, |window, cx| {
+        dash.update(cx, |d, cx| {
+            d.change_date_preset(DatePreset::AllTime, window, cx)
+        });
+    });
+    wait_idle(cx, &shell);
+    settle(cx, handle);
+    let months = cx.update(|cx| dash.read(cx).summary.months.len());
+    assert!(
+        months >= 239,
+        "a 20-year seed must span ~240 months, spans {months}"
+    );
+
+    // Aim with the real bounds: vertical wheels ride the panel's
+    // scroller, horizontal ones the month zone between the pinned
+    // columns (3.100/3.30's hit-testing).
+    let panel = viewport_centre(bounds(cx, handle, "panel:summary"));
+    let zone = viewport_centre(bounds(cx, handle, "summary:months-0"));
+    let mut times = Vec::new();
+    for i in 0..8 {
+        let sign = if i % 2 == 0 { -1. } else { 1. };
+        wheel(cx, handle, panel, 0., sign * 400.);
+        let started = Instant::now();
+        draw_frame(cx, handle);
+        times.push(started.elapsed());
+    }
+    for i in 0..8 {
+        // A positive delta walks towards the strip's left end (3.30).
+        let sign = if i % 2 == 0 { 1. } else { -1. };
+        wheel(cx, handle, zone, sign * 3_000., 0.);
+        let started = Instant::now();
+        draw_frame(cx, handle);
+        times.push(started.elapsed());
+    }
+    report("frame while scrolling 20-year summary", &times, FRAME);
+}
+
 /// The debug CI net (×10 budgets) on the one-year seed: the same paths
 /// the release budgets measure, so a regression fails a normal `cargo
-/// test`. The 10 000-row seed loads one page, paints the pages and
-/// lands a filter change within ten times the shipped budgets; the
-/// 10 000-row shared list (008 AC4) guards the list's own scroll cost.
+/// test`. The 10 000-row seed loads one page, paints the pages, lands
+/// a filter change and scrolls the summary within ten times the
+/// shipped budgets; the 10 000-row shared list (008 AC4) guards the
+/// list's own scroll cost.
 #[gpui::test]
 fn debug_frame_budgets(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell_scaled(cx, financi_db::seed::YEAR);
@@ -552,6 +608,21 @@ fn debug_frame_budgets(cx: &mut TestAppContext) {
         times.push(started.elapsed());
     }
     report("debug frame, dashboard", &times, FRAME * 10);
+
+    // 009 AC3: scrolling the Summary on the one-year seed, one wheel
+    // per direction on each axis (panel scroller, then month strip).
+    // Before the filter change below: a search that matches nothing
+    // empties the grid and the month zone stops painting.
+    let panel = viewport_centre(bounds(cx, handle, "panel:summary"));
+    let zone = viewport_centre(bounds(cx, handle, "summary:months-0"));
+    let mut times = Vec::new();
+    for (dx, dy) in [(0., -400.), (0., 400.), (3_000., 0.), (-3_000., 0.)] {
+        wheel(cx, handle, if dx != 0. { zone } else { panel }, dx, dy);
+        let started = Instant::now();
+        draw_frame(cx, handle);
+        times.push(started.elapsed());
+    }
+    report("debug frame, summary scroll", &times, FRAME * 10);
 
     let started = Instant::now();
     with_window(cx, handle, |window, cx| {

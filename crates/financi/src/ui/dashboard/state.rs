@@ -143,6 +143,16 @@ pub(crate) struct DashboardState {
     /// month cells track it, so they scroll together, while the name
     /// column and the `Total` column stay pinned.
     pub(in crate::ui) summary_scroll: ScrollHandle,
+    /// 3.102: the month zone's measured viewport width — the shared
+    /// handle's viewport bounds, reported by the summary panel's probe
+    /// after each frame. The horizontal column window is built from it
+    /// (0 until the first measurement).
+    pub(in crate::ui) summary_viewport_w: f32,
+    /// 009 T2: the row scroller's measured viewport height — the
+    /// `summary_rows_scroll` handle's viewport bounds, reported by the
+    /// summary panel's probe after each frame. The vertical row window is
+    /// built from it (0 until the first measurement).
+    pub(in crate::ui) summary_viewport_h: f32,
     /// 3.93: the cached [`monthly_stacks`](crate::ui::dashboard::panels::stacked::monthly_stacks)
     /// for the stacked bar chart — rebuilt when the summary or the chart's
     /// drill changes, not per frame (the 3.85 pattern).
@@ -542,6 +552,8 @@ impl DashboardState {
             summary_views_built: std::cell::Cell::new(0),
             expanded_parents: HashSet::new(),
             summary_scroll: ScrollHandle::new(),
+            summary_viewport_w: 0.,
+            summary_viewport_h: 0.,
             stacks: Rc::new(Vec::new()),
             stacks_dirty: true,
             stacks_drill: None,

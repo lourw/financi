@@ -1,0 +1,359 @@
+{
+  "version": 1,
+  "id": 9,
+  "slug": "virtualize-the-dashboard-summary-grid",
+  "title": "Virtualize the dashboard Summary grid",
+  "kind": "perf",
+  "scope": "dashboard",
+  "priority": 2,
+  "status": "merged",
+  "park_reason": "",
+  "base": "5b7dc18d686ac4b953e7cd0ff350ce166da2f7ba",
+  "created": 1795850105.563216,
+  "updated": 1796295945.3272686,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Window the Summary columns horizontally",
+      "covers": "AC1,AC2",
+      "deps": "",
+      "status": "verified",
+      "sha": "742718b9159ae4aaafbdb886eae03959a7fa5e4e",
+      "note": "Merged `factory` (pinned test clock `c50d069`) into the branch cleanly; both `state.rs` sides kept, full suite + gate PASS, no new code.",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Window the Summary rows vertically",
+      "covers": "AC1,AC2",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "60590a336cc765943d364c305a2b6b0d7ccfabd1",
+      "note": "Row windowing + viewport-height probe verified green (summary_scroll.rs, summary.rs) and committed as e0e31b7.",
+      "fixes": 1
+    },
+    {
+      "n": 3,
+      "title": "Add Summary scroll perf tests",
+      "covers": "AC3",
+      "deps": "T2",
+      "status": "verified",
+      "sha": "e1aad77042cd9d26f2b9c3eca14a26b6edf29f18",
+      "note": "Scroll frame-budget tests landed, focused tests + full gate green; the ignored 20-year release run needs a verifier (cargo not permitted in the builder slot).",
+      "fixes": 0
+    },
+    {
+      "n": 4,
+      "title": "Add the Summary row-window test",
+      "covers": "AC1,AC2",
+      "deps": "T2",
+      "status": "verified",
+      "sha": "c9e0ae082a298c47f11b1590fc0e69cdb5ad63df",
+      "note": "Applied rustfmt's collapsed assert in summary_builds_only_visible_rows (the sole format-log hunk); full gate PASS (format, lint, test); committed 254a8e5.",
+      "fixes": 1
+    }
+  ],
+  "usage": {
+    "runs": 20,
+    "cost_usd": 0,
+    "secs": 35317.384163859,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1795850105.5645158,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1795850105.602918,
+      "kind": "doc",
+      "msg": "imported plan (3 tasks)"
+    },
+    {
+      "ts": 1795850105.6055243,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1795956035.0731306,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1795959060.5460281,
+      "task": 1,
+      "kind": "task",
+      "msg": "blocked: builder returned no STATUS block (see .factory/logs/jobs)"
+    },
+    {
+      "ts": 1795959060.5531986,
+      "kind": "status",
+      "msg": "parked (T1 builder returned no STATUS block (see .factory/logs/jobs))"
+    },
+    {
+      "ts": 1796013436.2709098,
+      "kind": "status",
+      "msg": "ready (unparked)"
+    },
+    {
+      "ts": 1796263420.4541535,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1796268296.289296,
+      "task": 1,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796273738.0099554,
+      "task": 1,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796278601.1113265,
+      "task": 1,
+      "kind": "task",
+      "msg": "blocked: still failing after 2 fix rounds: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796279230.9491787,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796279289.0901797,
+      "task": 1,
+      "kind": "task",
+      "msg": "todo: rescoped: code already in worktree, verify+commit only"
+    },
+    {
+      "ts": 1796279289.1246707,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796279357.4209397,
+      "task": 4,
+      "kind": "task",
+      "msg": "added: Add the Summary row-window test"
+    },
+    {
+      "ts": 1796279357.444607,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796279390.6185114,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796279426.5630965,
+      "kind": "item",
+      "msg": "rescoped: T1's code was finished and green but budget-starved; split into verify-and-commit (T1), implementation-only row windowing (T2), and a tests-only proof task (T4), with the single full gate deferred to T3 and baseline flakes documented."
+    },
+    {
+      "ts": 1796279720.8155925,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796279782.2885668,
+      "task": 1,
+      "kind": "task",
+      "msg": "failed: gate failed after the builder finished:"
+    },
+    {
+      "ts": 1796280190.8469596,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796280263.0860791,
+      "task": 1,
+      "kind": "task",
+      "msg": "failed: gate failed after the builder finished:"
+    },
+    {
+      "ts": 1796280672.645873,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796280732.7558475,
+      "task": 1,
+      "kind": "task",
+      "msg": "blocked: still failing after 2 fix rounds: gate failed after the builder finished:"
+    },
+    {
+      "ts": 1796284688.1504328,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796284688.1573176,
+      "task": 1,
+      "kind": "task",
+      "msg": "todo: blocked by pre-existing date-rot (missing pinned test clock from factory c50d069), not by the windowing code; fix = merge factory"
+    },
+    {
+      "ts": 1796284743.0480502,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796284743.057256,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796284801.9386454,
+      "kind": "item",
+      "msg": "rescoped: T1's gate failures were deterministic date-rot (branch base predates factory's pinned test clock c50d069), not the windowing code; T1 now merges factory, T3/T4 corrected, no task blocked."
+    },
+    {
+      "ts": 1796285014.984069,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796285023.2430284,
+      "task": 1,
+      "kind": "commit",
+      "msg": "742718b9"
+    },
+    {
+      "ts": 1796285754.1111495,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796285778.523561,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796289320.2325947,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796289617.5878694,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796289667.796792,
+      "task": 2,
+      "kind": "commit",
+      "msg": "60590a33"
+    },
+    {
+      "ts": 1796290428.1997635,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796290442.2385886,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796292261.5283978,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796292282.8707097,
+      "task": 3,
+      "kind": "commit",
+      "msg": "e1aad770 1 file changed, 79 insertions(+), 8 deletions(-)"
+    },
+    {
+      "ts": 1796293222.4699008,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796293235.0512774,
+      "task": 3,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796294932.505642,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796295003.6645226,
+      "task": 4,
+      "kind": "task",
+      "msg": "failed: gate failed after the builder finished:"
+    },
+    {
+      "ts": 1796295329.1715105,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796295335.6535413,
+      "task": 4,
+      "kind": "commit",
+      "msg": "c9e0ae08"
+    },
+    {
+      "ts": 1796295794.3361604,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796295802.1551034,
+      "task": 4,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796295802.1584156,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796295939.7256753,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1796295945.3287916,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

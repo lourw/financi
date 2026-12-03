@@ -11,7 +11,7 @@ use super::*;
 
 pub(in crate::ui) mod chart;
 pub(in crate::ui) mod stacked;
-mod summary;
+pub(in crate::ui) mod summary;
 mod table;
 
 pub(super) use self::{

@@ -8,6 +8,25 @@ use super::*;
 use crate::ui::widgets::*;
 use gpui_kit::base::dock::{Panel, PanelEvent};
 
+// 3.102 test hook: the month cells (grid cells, `Total` cells and month
+// headings) the last summary frame built. A windowed frame builds a
+// viewport-sized window, not the whole grid;
+// `ui/tests/dashboard/summary_scroll.rs` reads it per settled frame.
+#[cfg(test)]
+thread_local! {
+    static SUMMARY_CELLS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(in crate::ui) fn summary_cells_built() -> usize {
+    SUMMARY_CELLS_BUILT.with(|c| c.get())
+}
+
+#[cfg(test)]
+fn add_summary_cells_built(n: usize) {
+    SUMMARY_CELLS_BUILT.with(|c| c.set(c.get() + n));
+}
+
 impl DashboardState {
     /// Click a monthly summary cell (3.6): narrow the table to that
     /// category and month; clicking the same cell again clears both, the
@@ -156,6 +175,33 @@ impl DashboardState {
         views[..categories_end].sort_by_key(|v| v.kind == SummaryRowKind::Uncategorized);
         views
     }
+    /// 3.102: store the month zone's measured viewport width — the probe
+    /// on the summary panel reports after each frame, and the shared
+    /// handle's viewport bounds are the month viewports' laid-out bounds
+    /// from that frame. The horizontal column window reads this. Notify-
+    /// on-change only, like [`Self::set_stacks_plot_width`].
+    pub(in crate::ui) fn set_summary_viewport_w(&mut self, cx: &mut Context<Self>) {
+        let w = f32::from(self.summary_scroll.bounds().size.width);
+        if (self.summary_viewport_w - w).abs() < 0.5 {
+            return;
+        }
+        self.summary_viewport_w = w;
+        self.changed(DashboardChanges::MEASURED, cx);
+    }
+    /// 009 T2: store the row scroller's measured viewport height — the
+    /// probe on the summary panel reports after each frame, and the
+    /// `summary_rows_scroll` handle's viewport bounds are the
+    /// `summary-vscroll` viewport's laid-out bounds from that frame. The
+    /// vertical row window reads this. Notify-on-change only, like
+    /// [`Self::set_summary_viewport_w`].
+    pub(in crate::ui) fn set_summary_viewport_h(&mut self, cx: &mut Context<Self>) {
+        let h = f32::from(self.summary_rows_scroll.bounds().size.height);
+        if (self.summary_viewport_h - h).abs() < 0.5 {
+            return;
+        }
+        self.summary_viewport_h = h;
+        self.changed(DashboardChanges::MEASURED, cx);
+    }
     /// The monthly summary panel (3.6, 3.45): its own full-width row under
     /// the chart, growing to its content height (the page scrolls it).
     /// Rows are the spend parents — clicking a name or chevron
@@ -166,6 +212,9 @@ impl DashboardState {
     /// *Interaction*). Amounts are positive spend; `Net` is the one signed
     /// row, `danger` when negative; `Income` reads as money in (`success`).
     pub(in crate::ui) fn summary_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        // 3.102: the cell counter counts this frame's builds.
+        #[cfg(test)]
+        SUMMARY_CELLS_BUILT.with(|c| c.set(0));
         // 3.85: palette indices from the Catalog (see `chart_panel`).
         let (border, muted, list_active, list_hover, danger, success, radius, colors, palette) = {
             let theme = cx.theme();
@@ -221,6 +270,38 @@ impl DashboardState {
         const MONTH_W: f32 = 88.;
         const TOTAL_W: f32 = 96.;
         let month_count = month_values.len();
+        // 3.102: horizontal windowing — only the columns inside the month
+        // zone, plus two of overscan on each side, are built; leading and
+        // trailing spacers keep the strip's full scroll width, so the
+        // shared handle, the scrollbars and the 3.30 stick-to-end parking
+        // all behave exactly as before. A column is `MONTH_W` wide and the
+        // strip's `gap_2` puts 8 px between columns.
+        const GAP_W: f32 = 8.;
+        const COL_W: f32 = MONTH_W + GAP_W;
+        let strip_w = month_count as f32 * MONTH_W + (month_count as f32 - 1.) * GAP_W;
+        let viewport_w = self.summary_viewport_w;
+        // The 3.30 park sentinel (`-1_000_000.`) clamps during paint;
+        // clamp here too, so even the frame before the first measurement
+        // builds a window at the parked end rather than the whole grid.
+        let scroll_x =
+            f32::from(-self.summary_scroll.offset().x).clamp(0., (strip_w - viewport_w).max(0.));
+        let last_col = month_count - 1;
+        let first = ((scroll_x / COL_W).floor() - 2.).clamp(0., last_col as f32) as usize;
+        let last =
+            (((scroll_x + viewport_w) / COL_W).ceil() + 2.).clamp(0., last_col as f32) as usize;
+        // A spacer plus the gap before the first built column lands it at
+        // `first * COL_W`; when the window touches an end there is no
+        // spacer, and the strip lays out exactly as it did unwindowed.
+        let left_w = if first > 0 {
+            first as f32 * COL_W - GAP_W
+        } else {
+            0.
+        };
+        let right_w = if last < last_col {
+            (last_col - last) as f32 * COL_W - GAP_W
+        } else {
+            0.
+        };
         // 3.85: the viewport's element id is keyed by the row's category
         // (or kind) key, never its index, so collapsing a sibling cannot
         // hand one row's scroll state to another. The debug selector
@@ -252,6 +333,52 @@ impl DashboardState {
                 .justify_end()
         };
 
+        // 3.102: the headings window and space exactly like the row cells
+        // below, so the shared handle keeps them aligned.
+        let heading_strip = months_strip()
+            .when(first > 0, |s| s.child(div().w(px(left_w)).flex_none()))
+            .children(
+                month_values
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(col_ix, month)| {
+                        if col_ix < first || col_ix > last {
+                            return None;
+                        }
+                        // 3.102 test hook: count the built cells.
+                        #[cfg(test)]
+                        add_summary_cells_built(1);
+                        // 3.46: the heading selects its month on its own
+                        // (chart, summary column tint and table), and the
+                        // selected one is tinted like the column below it.
+                        let month = month.clone();
+                        let is_month = selected_month.as_deref() == Some(month.as_str());
+                        let label = flow::month_label(month.as_str());
+                        Some(
+                            div()
+                                .id(SharedString::from(format!(
+                                    "summary:month-heading-{}",
+                                    month
+                                )))
+                                .w(px(MONTH_W))
+                                .flex_none()
+                                .rounded(px(2.))
+                                .debug_selector(move || format!("summary:month-label-{col_ix}"))
+                                .text_right()
+                                .text_sm()
+                                .text_color(muted)
+                                .when(is_month, |d| d.bg(list_hover))
+                                .cursor_pointer()
+                                .child(label)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.click_summary_month(&month, cx);
+                                })),
+                        )
+                    }),
+            )
+            .when(last < last_col, |s| {
+                s.child(div().w(px(right_w)).flex_none())
+            });
         let header = h_flex()
             .gap_2()
             .px_1()
@@ -262,34 +389,7 @@ impl DashboardState {
                     "summary:months-header".into(),
                     &self.summary_scroll,
                 )
-                .child(months_strip().children(
-                    month_values.iter().enumerate().map(|(col_ix, month)| {
-                        // 3.46: the heading selects its month on its own
-                        // (chart, summary column tint and table), and the
-                        // selected one is tinted like the column below it.
-                        let month = month.clone();
-                        let is_month = selected_month.as_deref() == Some(month.as_str());
-                        let label = flow::month_label(month.as_str());
-                        div()
-                            .id(SharedString::from(format!(
-                                "summary:month-heading-{}",
-                                month
-                            )))
-                            .w(px(MONTH_W))
-                            .flex_none()
-                            .rounded(px(2.))
-                            .debug_selector(move || format!("summary:month-label-{col_ix}"))
-                            .text_right()
-                            .text_sm()
-                            .text_color(muted)
-                            .when(is_month, |d| d.bg(list_hover))
-                            .cursor_pointer()
-                            .child(label)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.click_summary_month(&month, cx);
-                            }))
-                    }),
-                )),
+                .child(heading_strip),
             )
             .child(
                 div()
@@ -306,13 +406,86 @@ impl DashboardState {
         // (2 × 4 px); the `Income` row adds its 1 px top border.
         const ROW_H: f32 = 30.5;
         const INCOME_ROW_H: f32 = 31.5;
-        // 3.45: the rows are plain children of a `v_flex` now — the page
-        // owns the vertical scroll, so the panel grows to its content
-        // height instead of virtualizing rows under its own handle (the
-        // cached, pre-formatted `views` still do all the per-row work).
+        // 3.45: the rows are plain children of a `v_flex` — the panel's
+        // own scroller owns the vertical scroll (3.100) — and 009 T2
+        // windows them inside that v_flex (the cached, pre-formatted
+        // `views` still do all the per-row work).
         let strip_months = month_values.clone();
         let scroll_handle = self.summary_scroll.clone();
-        let body = v_flex().children(views.iter().enumerate().map(|(ix, row)| {
+        // 009 T2: vertical windowing — only the rows overlapping the row
+        // viewport, plus two rows of overscan on each side, are built;
+        // leading and trailing spacers carry the heights above and below,
+        // so the body keeps its full content height and the always-visible
+        // scrollbar's thumb size and extent are exactly as unwindowed. The
+        // body `v_flex` lays its rows out flush (the scroller's `gap_1` is
+        // the header→body gap only), so a spacer is simply the sum of the
+        // skipped row heights. The header block (a `text_sm` line plus that
+        // gap) sits above row 0 inside the scroller; two rows of overscan
+        // cover it, so the window plans off the raw scroll offset.
+        let row_h = |row: &SummaryRowView| {
+            if matches!(row.kind, SummaryRowKind::Income) {
+                INCOME_ROW_H
+            } else {
+                ROW_H
+            }
+        };
+        let n_rows = views.len();
+        // Running top offset of each row inside the body.
+        let mut row_tops: Vec<f32> = Vec::with_capacity(n_rows);
+        let mut y = 0.;
+        for row in views.iter() {
+            row_tops.push(y);
+            y += row_h(row);
+        }
+        let body_h = y;
+        let viewport_h = self.summary_viewport_h;
+        // Clamp like the column window: the park sentinel and the frame
+        // before the first measurement both plan a window at the top.
+        let scroll_y = f32::from(-self.summary_rows_scroll.offset().y)
+            .clamp(0., (body_h - viewport_h).max(0.));
+        let win_bottom = scroll_y + viewport_h;
+        let last_row_ix = n_rows.saturating_sub(1);
+        // (`first_row`/`last_row` — the column window above owns
+        // `first`/`last`, and the row builder below closes over those.)
+        let mut first_row = 0usize;
+        let mut last_row = last_row_ix;
+        if n_rows > 0 {
+            while first_row < last_row_ix
+                && row_tops[first_row] + row_h(&views[first_row]) < scroll_y
+            {
+                first_row += 1;
+            }
+            first_row = first_row.saturating_sub(2);
+            last_row = first_row;
+            while last_row < last_row_ix && row_tops[last_row] < win_bottom {
+                last_row += 1;
+            }
+            last_row = (last_row + 2).min(last_row_ix);
+        }
+        // Zero at the ends, where the window touches them — the
+        // spacer-vs-gap bookkeeping of T1's column window with no gap to
+        // subtract in a flush column.
+        let top_spacer = if first_row > 0 {
+            row_tops[first_row]
+        } else {
+            0.
+        };
+        let bottom_spacer = if n_rows > 0 && last_row < last_row_ix {
+            body_h - row_tops[last_row] - row_h(&views[last_row])
+        } else {
+            0.
+        };
+        let mut body = v_flex();
+        if top_spacer > 0. {
+            body = body.child(div().h(px(top_spacer)).flex_none());
+        }
+        body = body.children(views.iter().enumerate().filter_map(|(ix, row)| {
+            // 009 T2: rows outside the window are never built at all, so
+            // their month cells never run and never reach the 3.102 cell
+            // counter.
+            if ix < first_row || ix > last_row {
+                return None;
+            }
             let id = row.id;
             let key = row.key.clone();
             let is_category = !matches!(
@@ -411,10 +584,19 @@ impl DashboardState {
             // `Total` cell stays pinned right. Both keep their exact
             // behaviour — click-to-filter, the selected highlight, the
             // `Income`/`Net` colours (3.6).
-            let mut month_cells: Vec<AnyElement> = Vec::with_capacity(month_count);
+            // 3.102: only the columns inside the window (3.102, `first`
+            // ..=`last`) are built; the `Total` cell is pinned right and
+            // always built.
+            let mut month_cells: Vec<AnyElement> = Vec::with_capacity(last - first + 1);
             let mut total_cell: AnyElement = div().w(px(TOTAL_W)).flex_none().into_any_element();
             for (col_ix, &cents) in row.cents.iter().enumerate() {
                 let is_total = col_ix >= month_count;
+                if !is_total && (col_ix < first || col_ix > last) {
+                    continue;
+                }
+                // 3.102 test hook: count the built cells.
+                #[cfg(test)]
+                add_summary_cells_built(1);
                 let cell_month = strip_months.get(col_ix).cloned();
                 // 3.46: the selected month tints its whole column; the
                 // selected cell (category and month together) keeps the
@@ -477,36 +659,50 @@ impl DashboardState {
                 "summary:row:{ix}{}",
                 if row_selected { ":active" } else { "" }
             );
-            h_flex()
-                .id(SharedString::from(format!("summary-row-{key}")))
-                .w_full()
-                .gap_2()
-                .items_center()
-                .debug_selector(move || row_selector.clone())
-                // 3.85: the row markup pins its height so the measured
-                // height never drifts (3.45 moved the vertical scroll to
-                // the page, so there is no item cache to match).
-                .h(px(if is_income { INCOME_ROW_H } else { ROW_H }))
-                .overflow_hidden()
-                .px_1()
-                .py_1()
-                .rounded(radius)
-                .when(row_selected, |r| r.bg(list_active))
-                // A hairline above `Income` separates the totals from
-                // the category rows.
-                .when(is_income, |r| r.border_t_1().border_color(border))
-                .child(name_cell)
-                .child(
-                    month_viewport(
-                        format!("summary:months-{key}"),
-                        format!("summary:months-{ix}"),
-                        &scroll_handle,
+            Some(
+                h_flex()
+                    .id(SharedString::from(format!("summary-row-{key}")))
+                    .w_full()
+                    .gap_2()
+                    .items_center()
+                    .debug_selector(move || row_selector.clone())
+                    // 3.85: the row markup pins its height so the measured
+                    // height never drifts (3.45 moved the vertical scroll to
+                    // the page, so there is no item cache to match).
+                    .h(px(if is_income { INCOME_ROW_H } else { ROW_H }))
+                    .overflow_hidden()
+                    .px_1()
+                    .py_1()
+                    .rounded(radius)
+                    .when(row_selected, |r| r.bg(list_active))
+                    // A hairline above `Income` separates the totals from
+                    // the category rows.
+                    .when(is_income, |r| r.border_t_1().border_color(border))
+                    .child(name_cell)
+                    .child(
+                        month_viewport(
+                            format!("summary:months-{key}"),
+                            format!("summary:months-{ix}"),
+                            &scroll_handle,
+                        )
+                        // 3.102: window + spacers, the same slice the header
+                        // builds.
+                        .child(
+                            months_strip()
+                                .when(first > 0, |s| s.child(div().w(px(left_w)).flex_none()))
+                                .children(month_cells)
+                                .when(last < last_col, |s| {
+                                    s.child(div().w(px(right_w)).flex_none())
+                                }),
+                        ),
                     )
-                    .child(months_strip().children(month_cells)),
-                )
-                .child(total_cell)
-                .into_any_element()
+                    .child(total_cell)
+                    .into_any_element(),
+            )
         }));
+        if bottom_spacer > 0. {
+            body = body.child(div().h(px(bottom_spacer)).flex_none());
+        }
 
         // 3.100: the dock owns the panel box and the title; the grid
         // scrolls inside the panel now (there is no page scroll), with an
@@ -518,6 +714,17 @@ impl DashboardState {
             .p_4()
             .gap_2()
             .relative()
+            // 3.102: the column window plans off the month zone's own
+            // measured width — the probe reports after the frame whose
+            // layout laid the viewports out, and the setter reads the
+            // shared handle's viewport bounds (no width arithmetic).
+            // 009 T2: the same probe drives the row window's height —
+            // the `summary_rows_scroll` setter reads the vscroll
+            // viewport's laid-out bounds from that frame.
+            .child(bounds_probe(cx.entity().downgrade(), |this, _, cx| {
+                this.set_summary_viewport_w(cx);
+                this.set_summary_viewport_h(cx);
+            }))
             .child(
                 div()
                     .id("summary-vscroll")
