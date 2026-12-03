@@ -138,6 +138,7 @@ fn show_rule_finds_the_deciding_rule_or_gives_the_disabled_reason() {
 fn changing_a_rows_category_locks_it_and_offers_the_rule(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |c| {
         create_account(c, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(c);
     });
     let (m, target, group) = import_and_top_merchant(cx, handle, &shell);
     assert!(group.len() >= 2, "the merchant has several rows");
@@ -207,6 +208,7 @@ fn changing_a_rows_category_locks_it_and_offers_the_rule(cx: &mut TestAppContext
 fn applying_the_row_offer_categorizes_the_whole_merchant(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |c| {
         create_account(c, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(c);
     });
     let (m, target, group) = import_and_top_merchant(cx, handle, &shell);
     assert!(group.len() >= 2, "the merchant has several rows");
@@ -253,6 +255,7 @@ fn applying_the_row_offer_categorizes_the_whole_merchant(cx: &mut TestAppContext
 fn hiding_and_unhiding_a_row_updates_the_table_and_sidebar_counts(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |c| {
         create_account(c, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(c);
     });
     let (_merchant, target, _group) = import_and_top_merchant(cx, handle, &shell);
     let (before_total, before_uncategorized) = cx.update(|cx| {
@@ -296,6 +299,7 @@ fn hiding_and_unhiding_a_row_updates_the_table_and_sidebar_counts(cx: &mut TestA
 fn row_category_change_paints_in_the_click_frame_and_rolls_back(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |c| {
         create_account(c, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(c);
     });
     let (_m, target, _group) = import_and_top_merchant(cx, handle, &shell);
     add_parent(cx, handle, &shell, "Shopping");
@@ -366,6 +370,7 @@ fn row_category_change_paints_in_the_click_frame_and_rolls_back(cx: &mut TestApp
 fn row_hide_leaves_in_the_click_frame_and_rolls_back_to_its_slot(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |c| {
         create_account(c, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(c);
     });
     let (_m, target, _group) = import_and_top_merchant(cx, handle, &shell);
     let index = cx.update(|cx| {
@@ -420,6 +425,7 @@ fn row_hide_leaves_in_the_click_frame_and_rolls_back_to_its_slot(cx: &mut TestAp
 fn hiding_a_row_under_show_hidden_flips_its_flag_in_the_click_frame(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |c| {
         create_account(c, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(c);
     });
     let (_m, target, _group) = import_and_top_merchant(cx, handle, &shell);
     with_window(cx, handle, |window, cx| {

@@ -52,7 +52,7 @@ fn export_and_restore_refuse_each_other_while_one_runs(cx: &mut TestAppContext) 
 /// lands the data is the snapshot's exactly.
 #[gpui::test]
 fn restore_in_flight_refuses_an_import(cx: &mut TestAppContext) {
-    let (handle, shell) = open_shell_on_file(cx, |_| {});
+    let (handle, shell) = open_shell_on_file(cx, seed_all_time);
     wait_idle(cx, &shell);
     import_demo_file(cx, handle, &shell, "amex-sep-oct.csv", "Amex");
     // 3.82: the import switched to the Imports page; go back, where the
@@ -154,7 +154,7 @@ fn restore_in_flight_refuses_an_import(cx: &mut TestAppContext) {
 /// is created and the restored queue still holds the group whole.
 #[gpui::test]
 fn restore_in_flight_refuses_a_queue_apply(cx: &mut TestAppContext) {
-    let (handle, shell) = open_shell_on_file(cx, |_| {});
+    let (handle, shell) = open_shell_on_file(cx, seed_all_time);
     wait_idle(cx, &shell);
     import_demo_file(cx, handle, &shell, "amex-sep-oct.csv", "Amex");
     // 3.82: the import switched to the Imports page; go back, where the
@@ -238,7 +238,7 @@ fn restore_in_flight_refuses_a_queue_apply(cx: &mut TestAppContext) {
 /// — and works the moment the dialog is cancelled.
 #[gpui::test]
 fn a_cancelled_export_dialog_leaves_import_working(cx: &mut TestAppContext) {
-    let (handle, shell) = open_shell(cx, |_| {});
+    let (handle, shell) = open_shell(cx, seed_all_time);
     wait_idle(cx, &shell);
     open_and_choose(cx, handle, &shell, "amex-sep-oct.csv", NEW_ACCOUNT);
     with_window(cx, handle, |window, cx| {

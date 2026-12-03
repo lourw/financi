@@ -2,12 +2,12 @@
 
 use super::*;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use crate::ui::widgets::{
-    Col, ColAlign, DataCol, DataItem, DataList, LIST_GROUP_HEIGHT, LIST_HEADING_HEIGHT,
-    LIST_ROW_HEIGHT, ListCell, SortState, filter_row, inline_form, page_header, panel,
-    row_action_button, swatch, type_tag,
+    Col, ColAlign, DATALIST_SIZES_BUILT, DataCol, DataItem, DataList, DataListCache,
+    LIST_GROUP_HEIGHT, LIST_HEADING_HEIGHT, LIST_ROW_HEIGHT, ListCell, SortState, filter_row,
+    inline_form, page_header, panel, row_action_button, swatch, type_tag,
 };
 use gpui_kit::component::VirtualListScrollHandle;
 use gpui_kit::component::theme::ActiveTheme as _;
@@ -45,6 +45,10 @@ struct ListHost {
     /// per-render handle resets the offset every frame), so a test can
     /// scroll and pin what the passes cover.
     scroll: VirtualListScrollHandle,
+    /// 008 AC2: every line's selector the `actions` closure was called
+    /// with — the list must call it only for the hovered row (and group
+    /// headers), not for every visible row.
+    acts: RefCell<Vec<String>>,
 }
 
 impl Render for ListHost {
@@ -129,25 +133,31 @@ impl Render for ListHost {
             cx.notify();
         });
         if self.actions {
-            list = list.actions(90., |_, item, _, _| match item {
-                DataItem::Row { selector, .. } => vec![
-                    div()
-                        .child("A")
-                        .debug_selector({
-                            let s = format!("{selector}:act");
-                            move || s.clone()
-                        })
-                        .into_any_element(),
-                ],
-                DataItem::Group { selector, .. } => vec![
-                    div()
-                        .child("G")
-                        .debug_selector({
-                            let s = format!("{selector}:gact");
-                            move || s.clone()
-                        })
-                        .into_any_element(),
-                ],
+            list = list.actions(90., |view, item, _, _| match item {
+                DataItem::Row { selector, .. } => {
+                    view.acts.borrow_mut().push(selector.clone());
+                    vec![
+                        div()
+                            .child("A")
+                            .debug_selector({
+                                let s = format!("{selector}:act");
+                                move || s.clone()
+                            })
+                            .into_any_element(),
+                    ]
+                }
+                DataItem::Group { selector, .. } => {
+                    view.acts.borrow_mut().push(selector.clone());
+                    vec![
+                        div()
+                            .child("G")
+                            .debug_selector({
+                                let s = format!("{selector}:gact");
+                                move || s.clone()
+                            })
+                            .into_any_element(),
+                    ]
+                }
             });
         }
         if self.sort {
@@ -189,6 +199,7 @@ fn wh_host(rows: usize) -> ListHost {
         tip: None,
         passes: RefCell::new(Vec::new()),
         scroll: VirtualListScrollHandle::new(),
+        acts: RefCell::new(Vec::new()),
     }
 }
 
@@ -268,6 +279,102 @@ fn the_shared_list_lines_headings_and_rows_up(cx: &mut TestAppContext) {
         (before.origin.x - after.origin.x).abs().as_f32() <= 1.,
         "the reserved actions column shifted the last column \
          ({before:?} -> {after:?})",
+    );
+}
+
+/// 008 AC2: the actions column is *reserved* for every row, but the
+/// `actions` closure only runs for the hovered row (and group headers) —
+/// a resting frame builds no row actions at all, hovering one row builds
+/// exactly that row's, the last hovered row stays built after the
+/// pointer leaves (so a popover opened from its action survives), and
+/// revealing them still never shifts a column.
+#[gpui::test]
+fn datalist_actions_render_only_on_hover(cx: &mut TestAppContext) {
+    let mut host = wh_host(3);
+    host.actions = true;
+    let (handle, mut vtc, entity) = open_list_host(cx, host);
+    let drain = |cx: &mut TestAppContext, entity: &Entity<ListHost>| {
+        let mut got = entity.update(cx, |h, _| std::mem::take(&mut *h.acts.get_mut()));
+        got.sort();
+        // Hover settles over a few parked frames; each frame may rebuild
+        // the hovered row's actions once. Which rows were built is the
+        // contract — not how many times one frame repeated.
+        got.dedup();
+        got
+    };
+    // A resting frame: the actions space is reserved (the last column
+    // paints where it always does) but no row's actions are built.
+    drain(cx, &entity);
+    draw_frame(cx, handle);
+    assert!(
+        drain(cx, &entity).is_empty(),
+        "a resting frame built actions for some row"
+    );
+    assert!(
+        vtc.debug_bounds("wh:row:1:c2").is_some()
+            && vtc.debug_bounds("wh:row:1:act").is_none()
+            && vtc.debug_bounds("wh:row:2:act").is_none(),
+        "a resting row reserves its actions space without painting them"
+    );
+    // Hovering one row builds and paints only that row's actions…
+    let row1 = vtc.debug_bounds("wh:row:1").unwrap();
+    vtc.simulate_mouse_move(row1.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    draw_frame(cx, handle);
+    assert_eq!(
+        drain(cx, &entity),
+        vec!["wh:row:1".to_string()],
+        "only the hovered row's actions are built"
+    );
+    assert!(
+        vtc.debug_bounds("wh:row:1:act").is_some(),
+        "hovering the row reveals its actions"
+    );
+    assert!(
+        vtc.debug_bounds("wh:row:2:act").is_none() && vtc.debug_bounds("wh:row:0:act").is_none(),
+        "another row's actions stay unbuilt and unpainted"
+    );
+    // Moving to another row reveals that one alone…
+    let row2 = vtc.debug_bounds("wh:row:2").unwrap();
+    vtc.simulate_mouse_move(row2.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    draw_frame(cx, handle);
+    assert_eq!(
+        drain(cx, &entity),
+        vec!["wh:row:2".to_string()],
+        "only the newly hovered row's actions are built"
+    );
+    assert!(
+        vtc.debug_bounds("wh:row:2:act").is_some() && vtc.debug_bounds("wh:row:1:act").is_none(),
+        "the actions follow the hover"
+    );
+    // …leaving the rows keeps the last hovered row built (sticky): a
+    // pointer travelling into a popover a row action opened ends the
+    // row's hover, and unmounting the action then would close that
+    // popover — its element state lives inside the action.
+    let heading = vtc.debug_bounds("wh:heading:Date").unwrap();
+    vtc.simulate_mouse_move(heading.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    draw_frame(cx, handle);
+    assert_eq!(
+        drain(cx, &entity),
+        vec!["wh:row:2".to_string()],
+        "the last hovered row stays built after the pointer leaves the rows"
+    );
+    assert!(
+        vtc.debug_bounds("wh:row:2:act").is_none() && vtc.debug_bounds("wh:row:1:act").is_none(),
+        "the sticky build stays hidden — only a row's own hover reveals its actions"
+    );
+    // …and the reserved width still never shifts a column.
+    let before = vtc.debug_bounds("wh:row:1:c2").unwrap();
+    let row1 = vtc.debug_bounds("wh:row:1").unwrap();
+    vtc.simulate_mouse_move(row1.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    draw_frame(cx, handle);
+    let after = vtc.debug_bounds("wh:row:1:c2").unwrap();
+    assert!(
+        (before.origin.x - after.origin.x).abs().as_f32() <= 1.,
+        "hover-only actions shifted the last column ({before:?} -> {after:?})",
     );
 }
 
@@ -947,5 +1054,114 @@ fn a_list_overflowing_its_strip_by_less_than_a_heading_still_paints_the_thumb(
         content > f32::from(bar.size.height),
         "thumb viewport: content {content} px vs bar {:?}",
         bar.size.height
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 008 AC1: a list's items and size table are built once per item set,
+// not once per frame. `CachedHost` holds a [`DataListCache`]: every
+// render hands it the fingerprint of its data, and a frame whose
+// fingerprint is unchanged reuses both `Rc`s. [`DATALIST_SIZES_BUILT`] —
+// bumped whenever a size table is computed from items — proves a
+// re-render and a pure scroll build nothing. The `whc:` selector prefix
+// belongs to this test alone.
+// ---------------------------------------------------------------------------
+
+struct CachedHost {
+    columns: Vec<DataCol>,
+    rows: usize,
+    /// The fingerprint handed to the cache — a page's data version.
+    fp: u64,
+    /// How many times this host rendered, to prove the frames the test
+    /// forces did rebuild the element tree.
+    renders: Cell<usize>,
+    cache: DataListCache,
+    scroll: VirtualListScrollHandle,
+}
+
+impl Render for CachedHost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders.set(self.renders.get() + 1);
+        let (items, sizes) = self.cache.get_or_build(self.fp, || {
+            (0..self.rows)
+                .map(|i| DataItem::Row {
+                    id: i,
+                    selected: false,
+                    selector: format!("whc:row:{i}"),
+                })
+                .collect()
+        });
+        DataList::new(cx.entity(), self.columns.clone(), items)
+            .sizes(sizes)
+            .scroll(self.scroll.clone())
+            .cells(|_, item, _, _, _| match item {
+                DataItem::Row { selector, .. } => vec![
+                    div()
+                        .debug_selector({
+                            let s = format!("{selector}:c0");
+                            move || s.clone()
+                        })
+                        .into_any_element()
+                        .into(),
+                ],
+                DataItem::Group { .. } => Vec::new(),
+            })
+            .selector("whc:list")
+    }
+}
+
+/// 008 AC1: a page that hands `DataList` its cached items and sizes
+/// builds no items and no size table while its data is unchanged — the
+/// table is computed once per item set, and neither a re-render nor a
+/// wheel scroll rebuilds it.
+#[gpui::test]
+fn datalist_cache_skips_rebuild_on_scroll(cx: &mut TestAppContext) {
+    let (shell_handle, _shell) = open_shell(cx, |_| {});
+    let _ = shell_handle;
+    let mut host = Some(CachedHost {
+        columns: wh_columns(),
+        rows: 200,
+        fp: 1,
+        renders: Cell::new(0),
+        cache: DataListCache::new(),
+        scroll: VirtualListScrollHandle::new(),
+    });
+    let before = DATALIST_SIZES_BUILT.with(|c| c.get());
+    let handle = cx.add_window(|_, _| host.take().unwrap());
+    let entity = handle.root(cx).unwrap();
+    let handle: AnyWindowHandle = handle.into();
+    draw_frame(cx, handle);
+    // The first frame computes the size table exactly once.
+    assert_eq!(
+        DATALIST_SIZES_BUILT.with(|c| c.get()) - before,
+        1,
+        "the first frame builds the size table once"
+    );
+    // A forced re-render — what every page does while the user scrolls —
+    // reuses the cached pair: the tree rebuilds, nothing sizes.
+    cx.update(|cx| entity.update(cx, |_, cx| cx.notify()));
+    draw_frame(cx, handle);
+    assert!(
+        cx.update(|cx| entity.read(cx).renders.get()) >= 2,
+        "the host re-rendered"
+    );
+    assert_eq!(
+        DATALIST_SIZES_BUILT.with(|c| c.get()) - before,
+        1,
+        "a re-render with unchanged items built no size table"
+    );
+    // The wheel scrolls the list…
+    let at = cx.update(|cx| viewport_centre(entity.read(cx).scroll.bounds()));
+    wheel(cx, handle, at, 0., -400.);
+    draw_frame(cx, handle);
+    assert!(
+        cx.update(|cx| entity.read(cx).scroll.offset().y) < px(0.),
+        "the list scrolled"
+    );
+    // …and a pure scroll builds no items and no size table.
+    assert_eq!(
+        DATALIST_SIZES_BUILT.with(|c| c.get()) - before,
+        1,
+        "a pure scroll built no items or sizes"
     );
 }

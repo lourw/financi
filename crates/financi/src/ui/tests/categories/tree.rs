@@ -131,6 +131,7 @@ fn a_late_category_add_never_steals_a_newer_selection(cx: &mut TestAppContext) {
 fn delete_category_reassigns_transactions_and_rules(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |c| {
         create_account(c, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(c);
     });
     wait_until(cx, "accounts", |cx| shell.read(cx).accounts.len() == 1);
     open_and_choose(

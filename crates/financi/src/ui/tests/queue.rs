@@ -53,6 +53,7 @@ fn queue_categorize(
 fn categorizing_a_queue_group_locks_in_a_rule(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |c| {
         create_account(c, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(c);
     });
     wait_until(cx, "accounts", |cx| shell.read(cx).accounts.len() == 1);
     open_and_choose(
@@ -263,6 +264,7 @@ fn the_row_rule_input_carries_the_merchant_as_placeholder(cx: &mut TestAppContex
 fn a_written_pattern_categorizes_the_group_through_a_rule(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |conn| {
         create_account(conn, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(conn);
     });
     import_and_top_merchant(cx, handle, &shell);
     add_parent(cx, handle, &shell, "Shopping");
@@ -330,6 +332,7 @@ fn a_written_pattern_categorizes_the_group_through_a_rule(cx: &mut TestAppContex
 fn the_regex_switch_makes_the_written_pattern_a_regex_rule(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |conn| {
         create_account(conn, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(conn);
     });
     import_and_top_merchant(cx, handle, &shell);
     add_parent(cx, handle, &shell, "Shopping");
@@ -368,6 +371,7 @@ fn the_regex_switch_makes_the_written_pattern_a_regex_rule(cx: &mut TestAppConte
 fn enter_in_the_rule_input_categorizes_the_group(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |conn| {
         create_account(conn, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(conn);
     });
     import_and_top_merchant(cx, handle, &shell);
     add_parent(cx, handle, &shell, "Shopping");
@@ -413,6 +417,7 @@ fn enter_in_the_rule_input_categorizes_the_group(cx: &mut TestAppContext) {
 fn a_pattern_matching_nothing_is_refused_and_keeps_the_row(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |conn| {
         create_account(conn, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(conn);
     });
     import_and_top_merchant(cx, handle, &shell);
     add_parent(cx, handle, &shell, "Shopping");
@@ -464,6 +469,7 @@ fn a_pattern_matching_nothing_is_refused_and_keeps_the_row(cx: &mut TestAppConte
 fn the_queue_rule_popover_sets_the_pattern(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |conn| {
         create_account(conn, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(conn);
     });
     import_and_top_merchant(cx, handle, &shell);
     add_parent(cx, handle, &shell, "Shopping");
@@ -1153,6 +1159,7 @@ fn categorizing_a_queue_group_toasts_without_moving_the_page(cx: &mut TestAppCon
 fn the_queue_page_labels_its_columns(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |conn| {
         create_account(conn, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(conn);
     });
     import_and_top_merchant(cx, handle, &shell);
     cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::ToCategorize, cx)));
@@ -1197,6 +1204,7 @@ fn the_queue_page_labels_its_columns(cx: &mut TestAppContext) {
 fn the_queue_category_heading_sits_over_the_picker_column(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |conn| {
         create_account(conn, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(conn);
     });
     let (merchant, _, _) = import_and_top_merchant(cx, handle, &shell);
     cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::ToCategorize, cx)));

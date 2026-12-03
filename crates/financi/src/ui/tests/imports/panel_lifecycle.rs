@@ -14,6 +14,7 @@ use super::*;
 fn a_committing_import_disables_cancel_and_ignores_new_files(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |c| {
         create_account(c, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(c);
     });
     wait_until(cx, "accounts loaded", |cx| {
         shell.read(cx).accounts.len() == 1
@@ -116,6 +117,7 @@ fn a_committing_import_disables_cancel_and_ignores_new_files(cx: &mut TestAppCon
 fn a_load_landing_mid_commit_never_replaces_the_committing_panel(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |c| {
         create_account(c, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(c);
     });
     wait_until(cx, "accounts loaded", |cx| {
         shell.read(cx).accounts.len() == 1
@@ -376,7 +378,7 @@ fn oversize_file_is_rejected_without_a_panel(cx: &mut TestAppContext) {
 #[gpui::test]
 fn archive_results_landing_after_the_window_closes_are_dropped(cx: &mut TestAppContext) {
     // Phase 1: Restore… answered, window closed, job released.
-    let (handle, shell) = open_shell_on_file(cx, |_| {});
+    let (handle, shell) = open_shell_on_file(cx, seed_all_time);
     wait_idle(cx, &shell);
     import_demo_file(cx, handle, &shell, "amex-sep-oct.csv", "Amex");
     // 3.82: the import switched to the Imports page; go back, where the
@@ -431,7 +433,7 @@ fn archive_results_landing_after_the_window_closes_are_dropped(cx: &mut TestAppC
     );
 
     // Phase 2: Export… dialog answered after its window closed.
-    let (handle2, shell2) = open_shell_on_file(cx, |_| {});
+    let (handle2, shell2) = open_shell_on_file(cx, seed_all_time);
     wait_idle(cx, &shell2);
     import_demo_file(cx, handle2, &shell2, "amex-sep-oct.csv", "Amex");
     // 3.82: the import switched to the Imports page; go back, where the

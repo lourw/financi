@@ -144,7 +144,7 @@ impl Render for RulesPage {
                 }
             })
             // 3.48: the row the editor replaced reserves the editor slot.
-            .sizes(move |item| match item {
+            .row_heights(move |item| match item {
                 DataItem::Row { id, .. } => {
                     if editing == Some(*id as i64) {
                         (if edit_error {

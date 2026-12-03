@@ -77,6 +77,15 @@ fn open_shell(
     open_shell_at(cx, setup, temp_db_path())
 }
 
+/// 008 T4: the demo fixtures sit in Sep–Nov 2026 while the dashboard's
+/// default range is the rolling last three months, so a run from 2026-12-01
+/// on would drop fixture rows out of the window. Tests that import fixtures
+/// seed the persisted range to All Time before opening the shell; tests that
+/// assert a fresh launch shows [`DateRange::default()`] stay unseeded.
+fn seed_all_time(conn: &financi_db::rusqlite::Connection) {
+    settings::set_date_range(conn, &DateRange::Preset(DatePreset::AllTime)).unwrap();
+}
+
 /// A scratch DB path unique to the caller (3.75).
 fn temp_db_path() -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};

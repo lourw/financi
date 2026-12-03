@@ -110,6 +110,7 @@ fn table_cells_are_built_once_per_load_and_never_per_repaint(cx: &mut TestAppCon
 fn optimistic_category_change_paints_the_new_label(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |c| {
         create_account(c, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(c);
     });
     let (_m, target, _group) = import_and_top_merchant(cx, handle, &shell);
     add_parent(cx, handle, &shell, "Shopping");

@@ -11,7 +11,7 @@ use super::*;
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn an_import_commit_still_reloads_every_page(cx: &mut TestAppContext) {
-    let (handle, shell) = open_shell(cx, |_| {});
+    let (handle, shell) = open_shell(cx, seed_all_time);
     wait_idle(cx, &shell);
     open_and_choose(cx, handle, &shell, "simplii-chequing.csv", NEW_ACCOUNT);
     with_window(cx, handle, |window, cx| {
@@ -75,7 +75,7 @@ fn an_import_commit_still_reloads_every_page(cx: &mut TestAppContext) {
 /// totals, with no manual refresh and no second navigation round trip.
 #[gpui::test]
 fn a_committed_import_shows_on_the_dashboard_without_a_manual_refresh(cx: &mut TestAppContext) {
-    let (handle, shell) = open_shell(cx, |_| {});
+    let (handle, shell) = open_shell(cx, seed_all_time);
     import_demo_file(
         cx,
         handle,

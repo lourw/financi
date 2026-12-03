@@ -244,7 +244,7 @@ pub(in crate::ui) fn pattern_preview_block(
         let list_selector = format!("{prefix}:preview-list");
         let list = DataList::new(host.clone(), preview_columns(), items)
             .hide_heading()
-            .sizes(|_| PREVIEW_ROW_H)
+            .row_heights(|_| PREVIEW_ROW_H)
             .scroll(page.preview_scroll.clone())
             .selector(list_selector)
             .cells(move |_this, item, _measuring, _window, _cx| {

@@ -26,7 +26,7 @@ fn export_defaults_to_todays_zip_on_the_desktop() {
 /// chosen path gets the zip and a toast names it (5.3).
 #[gpui::test]
 fn export_writes_the_chosen_zip_and_toasts(cx: &mut TestAppContext) {
-    let (handle, shell) = open_shell_on_file(cx, |_| {});
+    let (handle, shell) = open_shell_on_file(cx, seed_all_time);
     wait_idle(cx, &shell);
     import_demo_file(cx, handle, &shell, "amex-sep-oct.csv", "Amex");
     // 3.82: the import switched to the Imports page; go back, where the

@@ -1,0 +1,270 @@
+{
+  "version": 1,
+  "id": 8,
+  "slug": "cut-the-shared-datalist-s-per-frame-cost",
+  "title": "Cut the shared DataList's per-frame cost while scrolling",
+  "kind": "perf",
+  "scope": "ui",
+  "priority": 2,
+  "status": "merged",
+  "park_reason": "",
+  "base": "8d321db59eebf5f19e0d409d15d8fc870ad065c3",
+  "created": 1795850105.5061412,
+  "updated": 1796268912.0603144,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Build DataList sizes once and accept cached items/sizes",
+      "covers": "AC1,AC5",
+      "deps": "",
+      "status": "verified",
+      "sha": "8d321db59eebf5f19e0d409d15d8fc870ad065c3",
+      "note": "DataList takes cached Rc items/sizes with a fingerprinted DataListCache + test counter; scroll rebuilds nothing; gate green.",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Build hover actions only for the hovered row and cut per-row allocations",
+      "covers": "AC2,AC3,AC5",
+      "deps": "T1,T4",
+      "status": "verified",
+      "sha": "5060616e60461df2fc2aff7947ed6006ed1c34a1",
+      "note": "Recovered the rescope-discarded T2 diff from the job log, re-applied it verbatim (diffstat matches 198/72+147), fixed clippy/fmt deltas, gate green, committed de3ce5d.",
+      "fixes": 0
+    },
+    {
+      "n": 3,
+      "title": "Add a 100k-row DataList scroll perf test",
+      "covers": "AC4",
+      "deps": "T2",
+      "status": "verified",
+      "sha": "1019e55a1ec9084504c4bb32e4cf3df5ff1b9b7f",
+      "note": "perf_datalist_scrolls_100k + 10k debug variant added; gate PASS; release-run median not pasted — cargo is blocked in this sandbox (command recorded in report).",
+      "fixes": 0
+    },
+    {
+      "n": 4,
+      "title": "Fix date-rot: seed AllTime range in fixture-importing page tests",
+      "covers": "AC5",
+      "deps": "",
+      "status": "verified",
+      "sha": "f82a54cfc6c777502e366b575e72641fdd1b1c52",
+      "note": "Seeded AllTime date range into 33 test openers + made legend_selection and clear_filters tests run-date-independent; full gate PASS (format, lint, 397 tests) on a December run date.",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 17,
+    "cost_usd": 0,
+    "secs": 46927.562673123,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1795850105.5075536,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1795850105.552597,
+      "kind": "doc",
+      "msg": "imported plan (3 tasks)"
+    },
+    {
+      "ts": 1795850105.555314,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1795952425.4803479,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1795955924.8480036,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1795955947.183548,
+      "task": 1,
+      "kind": "commit",
+      "msg": "8d321db5 4 files changed, 239 insertions(+), 36 deletions(-)"
+    },
+    {
+      "ts": 1795956550.7323694,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1795956562.1869836,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1795961415.1871269,
+      "task": 2,
+      "kind": "task",
+      "msg": "blocked: builder returned no STATUS block (see .factory/logs/jobs)"
+    },
+    {
+      "ts": 1795961415.1930394,
+      "kind": "status",
+      "msg": "parked (T2 builder returned no STATUS block (see .factory/logs/jobs))"
+    },
+    {
+      "ts": 1796013436.2337363,
+      "kind": "status",
+      "msg": "ready (unparked)"
+    },
+    {
+      "ts": 1796231643.7992747,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1796231643.8378596,
+      "task": 2,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/widgets.rs:700-870` → `crates/financi/src/ui/widgets.rs:706-876`"
+    },
+    {
+      "ts": 1796245867.8132734,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796250730.8826783,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796254464.666004,
+      "task": 2,
+      "kind": "task",
+      "msg": "blocked: still failing after 2 fix rounds: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796256266.792564,
+      "task": 4,
+      "kind": "task",
+      "msg": "added: Fix date-rot: seed AllTime range in fixture-importing page tests"
+    },
+    {
+      "ts": 1796256310.5862439,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796256317.607248,
+      "task": 2,
+      "kind": "task",
+      "msg": "todo"
+    },
+    {
+      "ts": 1796256363.3927088,
+      "kind": "item",
+      "msg": "rescoped: T2's code and test already pass; it kept failing only because 35 pre-existing date-rot page tests (Last3Months default vs fixed Sep–Oct fixtures, red since Dec 1) made the gate unreachable — added prep task T4 to fix the rot, rewrote T2 as a small continue-and-land task, no blocked tas"
+    },
+    {
+      "ts": 1796261500.583174,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796261593.5318482,
+      "task": 4,
+      "kind": "commit",
+      "msg": "f82a54cf 15 files changed, 103 insertions(+), 21 deletions(-)"
+    },
+    {
+      "ts": 1796262220.9896417,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796262230.806338,
+      "task": 4,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796265833.2327652,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796265900.1775427,
+      "task": 2,
+      "kind": "commit",
+      "msg": "5060616e"
+    },
+    {
+      "ts": 1796266668.65722,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796266674.8162348,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796266674.8489692,
+      "task": 3,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/tests/perf.rs:284-321` → `crates/financi/src/ui/tests/perf.rs:397-434`"
+    },
+    {
+      "ts": 1796267941.8689978,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796268023.2382746,
+      "task": 3,
+      "kind": "commit",
+      "msg": "1019e55a 1 file changed, 112 insertions(+), 1 deletion(-)"
+    },
+    {
+      "ts": 1796268522.25597,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796268531.7965293,
+      "task": 3,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796268531.7995584,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796268897.3490639,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1796268912.0614924,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

@@ -7,6 +7,7 @@ use super::*;
 fn undo_needs_a_second_click_and_removes_the_latest_import(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |c| {
         create_account(c, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(c);
     });
     wait_until(cx, "accounts loaded", |cx| {
         shell.read(cx).accounts.len() == 1
@@ -69,6 +70,7 @@ fn undo_needs_a_second_click_and_removes_the_latest_import(cx: &mut TestAppConte
 fn the_undo_action_arms_then_undoes_the_newest_import(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |c| {
         create_account(c, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(c);
     });
     wait_until(cx, "accounts loaded", |cx| {
         shell.read(cx).accounts.len() == 1

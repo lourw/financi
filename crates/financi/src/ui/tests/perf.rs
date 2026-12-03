@@ -25,6 +25,8 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::ui::DashboardData;
+use crate::ui::widgets::{Col, ColAlign, DataCol, DataItem, DataList, DataListCache, ListCell};
+use gpui_kit::component::VirtualListScrollHandle;
 
 /// Open the shell over a scale seed (same shape as the DB perf suite).
 fn open_shell_scaled(
@@ -241,6 +243,105 @@ fn perf_rules_page_scrolls_at_1000(cx: &mut TestAppContext) {
     report("frame while wheeling 1 000 rules", &times, FRAME);
 }
 
+/// 008 AC4: a host view for the shared-list scroll budget. Four text
+/// columns plus the actions column is the pages' shape; items and sizes
+/// are built once through [`DataListCache`] and fingerprinted by row
+/// count, so hovering and wheeling reuse both `Rc`s and the timed span
+/// measures only what the list itself costs per frame — the visible
+/// rows, never the 100 000-line tables.
+struct PerfListHost {
+    columns: Vec<DataCol>,
+    rows: usize,
+    cache: DataListCache,
+    scroll: VirtualListScrollHandle,
+}
+
+impl PerfListHost {
+    fn new(rows: usize) -> Self {
+        Self {
+            columns: vec![
+                DataCol::new("Date", Col::Fixed(110.), ColAlign::Left),
+                DataCol::new("Description", Col::Flex, ColAlign::Left),
+                DataCol::new("Amount", Col::Fixed(120.), ColAlign::Right),
+                DataCol::new("Account", Col::Fixed(140.), ColAlign::Left),
+            ],
+            rows,
+            cache: DataListCache::new(),
+            scroll: VirtualListScrollHandle::new(),
+        }
+    }
+}
+
+impl Render for PerfListHost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (items, sizes) = self.cache.get_or_build(self.rows as u64, || {
+            (0..self.rows)
+                .map(|i| DataItem::Row {
+                    id: i,
+                    selected: false,
+                    selector: format!("perf:row:{i}"),
+                })
+                .collect()
+        });
+        let list = DataList::new(cx.entity(), self.columns.clone(), items)
+            .sizes(sizes)
+            .scroll(self.scroll.clone())
+            .cells(|_view, item, _measuring, _window, _cx| match item {
+                DataItem::Row { id, .. } => (0..4)
+                    .map(|c| ListCell::text(format!("r{id}c{c}")))
+                    .collect(),
+                DataItem::Group { .. } => Vec::new(),
+            })
+            .actions(90., |_view, item, _window, _cx| {
+                let name = match item {
+                    DataItem::Row { id, .. } => format!("perf:{id}:act"),
+                    DataItem::Group { .. } => "perf:group:act".into(),
+                };
+                vec![
+                    div()
+                        .child("A")
+                        .debug_selector(move || name.clone())
+                        .into_any_element(),
+                ]
+            })
+            .selector("perf:list");
+        v_flex().size_full().child(list)
+    }
+}
+
+/// Open a [`PerfListHost`] window (over an empty shell, so gpui-kit is
+/// initialized) and settle it.
+fn open_perf_list(cx: &mut TestAppContext, rows: usize) -> AnyWindowHandle {
+    let (_handle, _shell) = open_shell(cx, |_| {});
+    let handle = cx.add_window(|_, _| PerfListHost::new(rows));
+    let handle: AnyWindowHandle = handle.into();
+    settle(cx, handle);
+    handle
+}
+
+/// Wheel the host's list `n` times, timing the frame each wheel draws.
+fn wheel_list(cx: &mut TestAppContext, handle: AnyWindowHandle, n: usize) -> Vec<Duration> {
+    (0..n)
+        .map(|_| {
+            wheel(cx, handle, point(px(700.), px(700.)), 0., -400.);
+            let started = Instant::now();
+            draw_frame(cx, handle);
+            started.elapsed()
+        })
+        .collect()
+}
+
+/// The shared list at 100 000 rows (008 AC4): a frame while wheeling
+/// draws only the visible rows and never rebuilds the items or the size
+/// table, so it stays inside the frame budget.
+#[gpui::test]
+#[ignore = "scale perf (3.55): cargo test --release -p financi --bin financi -- ui::tests::perf --ignored"]
+fn perf_datalist_scrolls_100k(cx: &mut TestAppContext) {
+    let handle = open_perf_list(cx, 100_000);
+    let times = wheel_list(cx, handle, 12);
+    report("frame while wheeling 100 000 list rows", &times, FRAME);
+}
+
 /// 014 AC1: the To-categorize row's category picker at 600 sub-categories
 /// in 60 parents (`seed_600_picker_world`): opening the menu, typing a
 /// 3-letter filter and wheeling the open menu each stay under `FRAME`
@@ -393,7 +494,8 @@ fn perf_summary_twenty_years(cx: &mut TestAppContext) {
 /// The debug CI net (×10 budgets) on the one-year seed: the same paths
 /// the release budgets measure, so a regression fails a normal `cargo
 /// test`. The 10 000-row seed loads one page, paints the pages and
-/// lands a filter change within ten times the shipped budgets.
+/// lands a filter change within ten times the shipped budgets; the
+/// 10 000-row shared list (008 AC4) guards the list's own scroll cost.
 #[gpui::test]
 fn debug_frame_budgets(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell_scaled(cx, financi_db::seed::YEAR);
@@ -431,4 +533,13 @@ fn debug_frame_budgets(cx: &mut TestAppContext) {
         }
         report(&format!("debug frame, {page:?} page"), &times, FRAME * 10);
     }
+
+    // 008 AC4: the shared list at 10 000 rows, wheels included.
+    let list_handle = open_perf_list(cx, 10_000);
+    let times = wheel_list(cx, list_handle, 3);
+    report(
+        "debug frame while wheeling 10 000 list rows",
+        &times,
+        FRAME * 10,
+    );
 }

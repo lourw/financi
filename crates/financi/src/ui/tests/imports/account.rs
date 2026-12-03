@@ -5,7 +5,7 @@ use super::*;
 
 #[gpui::test]
 fn drop_create_account_inline_and_import(cx: &mut TestAppContext) {
-    let (handle, shell) = open_shell(cx, |_| {});
+    let (handle, shell) = open_shell(cx, seed_all_time);
     wait_idle(cx, &shell);
 
     open_and_choose(cx, handle, &shell, "simplii-chequing.csv", NEW_ACCOUNT);
@@ -203,6 +203,7 @@ fn overlap_with_another_account_blocks_until_overridden(cx: &mut TestAppContext)
     let (handle, shell) = open_shell(cx, |c| {
         create_account(c, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
         create_account(c, "amex", "Gold", AccountKind::CreditCard).unwrap();
+        seed_all_time(c);
     });
     wait_until(cx, "accounts loaded", |cx| {
         shell.read(cx).accounts.len() == 2

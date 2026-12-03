@@ -3,10 +3,12 @@
 use super::*;
 
 /// `seed_chart_rows` plus a childless Gifts parent whose only transaction
-/// (2026-10-05) falls in the default range but not in "this month", so a
-/// preset change can empty a selection out from under the legend.
+/// (2026-10-05) falls in the seeded all-time range but not in the November
+/// window the test closes to, so a range change can empty a selection out
+/// from under the legend.
 fn seed_chart_rows_split(conn: &financi_db::rusqlite::Connection) {
     seed_chart_rows(conn);
+    seed_all_time(conn);
     let gifts =
         financi_db::categories::create_parent(conn, "Gifts", CategoryKind::Expense).unwrap();
     let acct = conn
@@ -44,17 +46,30 @@ fn a_filter_change_drops_the_stale_legend_selection(cx: &mut TestAppContext) {
             && dash(cx, &shell).read(cx).row_count == 1
     });
 
-    // "This month" drops the October Gifts spend: the stale selection must
-    // go with it, and the table must widen back to the remaining rows.
+    // A range closed to 2026-10-06..2026-11-30 drops the October Gifts
+    // spend: the stale selection must go with it, and the table must widen
+    // back to the remaining rows. Fixed dates, not "this month", so the
+    // fixed-date fixtures keep the scenario true on any run date.
     with_window(cx, handle, |window, cx| {
         dash(cx, &shell).update(cx, |d, cx| {
-            d.change_date_preset(DatePreset::ThisMonth, window, cx)
+            d.date_picked(
+                false,
+                NaiveDate::from_ymd_opt(2026, 10, 6).unwrap(),
+                window,
+                cx,
+            );
+            d.date_picked(
+                true,
+                NaiveDate::from_ymd_opt(2026, 11, 30).unwrap(),
+                window,
+                cx,
+            );
         });
     });
     wait_until(cx, "selection and drill cleared, rows back", |cx| {
         dash(cx, &shell).read(cx).filter.legend_selection.is_none()
             && dash(cx, &shell).read(cx).filter.chart_parent.is_none()
-            // Four rows remain this month: two Food, one Transport, one
+            // Four rows remain in the window: two Food, one Transport, one
             // uncategorized (the October Gifts row is out of range).
             && dash(cx, &shell).read(cx).row_count == 4
     });

@@ -214,10 +214,10 @@ pub(super) struct ListCell {
 }
 
 impl ListCell {
-    /// A text cell: ellipsized to fit its column, with the list wrapping
-    /// it in a tooltip holding the full text. Text in a fixed column can
-    /// clip too, so every text cell carries its tooltip, not just the
-    /// `Flex` column's.
+    /// A text cell: ellipsized to fit its column. The list attaches the
+    /// full-text tooltip only in the `Flex` column (008 AC2: the Fixed
+    /// numeric columns' cells skip the tooltip wrapper entirely), so a
+    /// `Flex` cell carries the text; a Fixed cell's ellipsis just clips.
     pub fn text(text: impl Into<SharedString>) -> Self {
         let text = text.into();
         Self {
@@ -240,25 +240,28 @@ impl From<AnyElement> for ListCell {
     }
 }
 
-/// Wrap one painted [`ListCell`] in its column's width and alignment, and
-/// a text cell additionally in a tooltip holding the full text (through
-/// gpui's own tooltip, like [`filter_tip`]). `line` is the line's test
-/// selector, which makes the tooltip trigger's element id unique, and `j`
-/// the column index.
-fn list_cell(col: &DataCol, cell: ListCell, line: &str, j: usize) -> AnyElement {
+/// Wrap one painted [`ListCell`] in its column's width and alignment.
+/// A [`ListCell::text`] cell in the `Flex` column (the ellipsized-capable
+/// one) is additionally wrapped in a tooltip holding the full text
+/// (through gpui's own tooltip, like [`filter_tip`]); a text cell in a
+/// Fixed column skips the tooltip wrapper entirely (008 AC2), and AC3
+/// the tooltip's `format!`ed debug selector with it — that string is
+/// built lazily, only while a tooltip is actually open. `tip_id` is the
+/// tooltip trigger's element id, an `(name, ix)` tuple the caller keys
+/// by row and column.
+fn list_cell(col: &DataCol, cell: ListCell, tip_id: ElementId) -> AnyElement {
     let wrap = col_cell(col, div().flex_shrink_0());
-    let Some(text) = cell.tooltip else {
+    let Some(text) = cell.tooltip.filter(|_| matches!(col.width, Col::Flex)) else {
         return wrap.child(cell.el).into_any_element();
     };
-    let sel = format!("financi:tooltip:{text}");
-    wrap.id(SharedString::from(format!("financi-cell-{line}-c{j}")))
+    wrap.id(tip_id)
         .tooltip(move |window, cx| {
             let text = text.clone();
-            let sel = sel.clone();
             Tooltip::element(move |_, _| {
                 let text = text.clone();
-                let sel = sel.clone();
-                div().debug_selector(move || sel).child(text)
+                // The selector string is built lazily, only while open.
+                let sel = format!("financi:tooltip:{text}");
+                div().debug_selector(move || sel.clone()).child(text)
             })
             .build(window, cx)
         })
@@ -310,6 +313,87 @@ pub(super) enum DataItem {
     },
 }
 
+// Test-only count of per-line size tables computed from items (008 AC1):
+// a page handing the list a [`DataListCache`]'s pair sees no growth
+// across frames, so a test can pin that a pure scroll builds neither
+// items nor sizes.
+#[cfg(test)]
+thread_local! {
+    pub(super) static DATALIST_SIZES_BUILT: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// A line's default height: 40 px rows and 36 px group headers
+/// (ui-conventions *Lists*).
+fn default_line_height(item: &DataItem) -> f32 {
+    match item {
+        DataItem::Row { .. } => LIST_ROW_HEIGHT,
+        DataItem::Group { .. } => LIST_GROUP_HEIGHT,
+    }
+}
+
+/// A per-line height table for `items` (counted for 008 AC1).
+fn build_sizes(items: &[DataItem], height: impl Fn(&DataItem) -> f32) -> Vec<Size<Pixels>> {
+    #[cfg(test)]
+    DATALIST_SIZES_BUILT.with(|c| c.set(c.get() + 1));
+    items
+        .iter()
+        .map(|item| size(px(0.), px(height(item))))
+        .collect()
+}
+
+/// A page-side cache of a list's items and their size table (008 AC1),
+/// following the Rules page's fingerprinted items cache: the page holds
+/// one of these and calls [`DataListCache::get_or_build`] with a
+/// fingerprint of the data behind the list on every render. A frame
+/// whose fingerprint is unchanged reuses both `Rc`s, so scrolling and
+/// unrelated refreshes rebuild nothing.
+///
+/// Adopted by pages as they move their item building behind a
+/// fingerprint (the follow-up to this change); the AC1 test covers it
+/// meanwhile.
+#[allow(dead_code)]
+pub(super) struct DataListCache {
+    /// Fingerprint the cached pair was built from; `None` before the
+    /// first build.
+    fp: Option<u64>,
+    items: Rc<Vec<DataItem>>,
+    sizes: Rc<Vec<Size<Pixels>>>,
+}
+
+impl Default for DataListCache {
+    fn default() -> Self {
+        Self {
+            fp: None,
+            items: Rc::new(Vec::new()),
+            sizes: Rc::new(Vec::new()),
+        }
+    }
+}
+
+#[allow(dead_code)]
+impl DataListCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The list's items and per-line sizes, rebuilt through `build`
+    /// only when `fp` differs from the last call's fingerprint. Hand
+    /// the pair to [`DataList::new`] and [`DataList::sizes`].
+    pub fn get_or_build(
+        &mut self,
+        fp: u64,
+        build: impl FnOnce() -> Vec<DataItem>,
+    ) -> (Rc<Vec<DataItem>>, Rc<Vec<Size<Pixels>>>) {
+        if self.fp != Some(fp) {
+            self.items = Rc::new(build());
+            self.sizes = Rc::new(build_sizes(&self.items, default_line_height));
+            self.fp = Some(fp);
+        }
+        (Rc::clone(&self.items), Rc::clone(&self.sizes))
+    }
+}
+
 /// Paints one line's cells (see [`DataList::cells`]). The `bool` is
 /// `measuring`: the list's per-frame one-row call that sizes the list
 /// before the visible pass (3.105), on which pages must take no
@@ -336,12 +420,35 @@ pub(super) enum SortState {
     Descending,
 }
 
+/// 008 AC2: the row `on_hover` last reported hovered, per list, keyed
+/// by the list's `selector` (unique per live list). A window-global
+/// because `DataList` is `RenderOnce`: its struct — and any field of
+/// it — is rebuilt every frame, while a hover must outlive the render
+/// it was reported in (the listener fires once per transition, and the
+/// re-render it triggers is what builds that row's actions).
+/// Sticky — only a hover *start* moves an entry, never an end: a row
+/// action's popover (queue's Edit rule) lives in that row's actions,
+/// and unmounting them when the pointer enters the popup would close
+/// it mid-click. At most one row per list stays built either way.
+#[derive(Default)]
+struct ListHovers(HashMap<SharedString, usize>);
+
+impl Global for ListHovers {}
+
+/// 008 AC3: the rows' and group headers' `group`/`group_hover` names.
+/// A `group_hover` style resolves against the paint-time group stack,
+/// so a child sees *its own* row's hitbox even though every row shares
+/// one name — no per-row `format!` is needed to keep them apart.
+const ROW_GROUP_NAME: &str = "financi-list-row";
+const GROUP_HEADER_NAME: &str = "financi-list-group";
+
 /// The shared list (ui-conventions *Lists*): a 32 px heading row over
 /// virtualised 40 px `text_sm` rows with dividers, `list_hover` on hover
 /// and a hover-revealed actions column, plus 36 px collapsible group
-/// headers on `muted`. Every line pads `px_3`, and text cells built with
-/// [`ListCell::text`] carry the spec's full-text tooltip, attached by the
-/// list itself so pages never wire tooltips up. The page holds no row
+/// headers on `muted`. Every line pads `px_3`, and a `Flex`-column text
+/// cell built with [`ListCell::text`] carries the spec's full-text
+/// tooltip, attached by the list itself so pages never wire tooltips up
+/// (Fixed numeric cells just clip, 008 AC2). The page holds no row
 /// styling of its own: it flattens its data into [`DataItem`]s and paints
 /// each line's cells through [`DataList::cells`]. Host view `V` is the
 /// page's state entity — the same pattern `v_virtual_list` uses.
@@ -350,7 +457,11 @@ pub(super) struct DataList<V: Render> {
     host: Entity<V>,
     columns: Rc<[DataCol]>,
     items: Rc<Vec<DataItem>>,
-    sizes: Rc<Vec<Size<Pixels>>>,
+    /// The per-line size table: handed in by the page (from a
+    /// [`DataListCache`], or [`DataList::row_heights`]) when it has one,
+    /// otherwise computed from the default line heights at render
+    /// (008 AC1: never two tables per render).
+    sizes: Option<Rc<Vec<Size<Pixels>>>>,
     cells: CellsFn<V>,
     on_pass: Option<PassFn<V>>,
     actions_width: Option<f32>,
@@ -372,33 +483,21 @@ pub(super) struct DataList<V: Render> {
 impl<V: Render> DataList<V> {
     /// A new list over `items` (rows and, between them, group headers)
     /// with the given columns. `host` is the page's own state entity.
-    pub fn new(host: Entity<V>, columns: Vec<DataCol>, items: Vec<DataItem>) -> Self {
-        Self::with_items(host, columns, Rc::new(items))
-    }
-
-    /// 3.85: [`Self::new`] over a cached items `Rc` (21 T6): a page that
-    /// caches its rows' [`DataItem`]s between frames (the Rules page's
-    /// matches panel, the Transfers page) hands the same `Rc` to every
-    /// frame instead of copying the Vec, so a repaint never rebuilds (or
-    /// reallocates) them.
-    pub fn with_items(host: Entity<V>, columns: Vec<DataCol>, items: Rc<Vec<DataItem>>) -> Self {
-        let sizes = Rc::new(
-            items
-                .iter()
-                .map(|item| {
-                    let h = match item {
-                        DataItem::Row { .. } => LIST_ROW_HEIGHT,
-                        DataItem::Group { .. } => LIST_GROUP_HEIGHT,
-                    };
-                    size(px(0.), px(h))
-                })
-                .collect(),
-        );
+    /// `items` may be an `Rc` the page keeps (e.g. from a
+    /// [`DataListCache`]) so a re-render shares it (008 AC1).
+    pub fn new(
+        host: Entity<V>,
+        columns: Vec<DataCol>,
+        items: impl Into<Rc<Vec<DataItem>>>,
+    ) -> Self {
         Self {
             host,
             columns: Rc::from(columns),
-            items,
-            sizes,
+            items: items.into(),
+            // 008 AC1: no size table is built here; [`Self::sizes`]
+            // hands one in, and without one the default table is
+            // computed once at render.
+            sizes: None,
             cells: Rc::new(|_, _, _, _, _| Vec::new()),
             on_pass: None,
             actions_width: None,
@@ -414,17 +513,36 @@ impl<V: Render> DataList<V> {
         }
     }
 
-    /// Override the per-line heights: `f` returns a line's height in px
-    /// (3.58: the Rules page's in-row editor is taller than a plain row).
-    /// Default lines are [`LIST_ROW_HEIGHT`] / [`LIST_GROUP_HEIGHT`].
-    pub fn sizes(mut self, f: impl Fn(&DataItem) -> f32) -> Self {
-        self.sizes = Rc::new(
-            self.items
-                .iter()
-                .map(|item| size(px(0.), px(f(item))))
-                .collect(),
-        );
+    /// 3.85: [`Self::new`] over a cached items `Rc` (21 T6): a page that
+    /// caches its rows' [`DataItem`]s between frames (the Rules page's
+    /// matches panel, the Transfers page) hands the same `Rc` to every
+    /// frame instead of copying the Vec, so a repaint never rebuilds (or
+    /// reallocates) them. No size table is built here either (008 AC1):
+    /// hand one in with [`Self::sizes`] or let the list compute its
+    /// default at render.
+    pub fn with_items(host: Entity<V>, columns: Vec<DataCol>, items: Rc<Vec<DataItem>>) -> Self {
+        Self::new(host, columns, items)
+    }
+
+    /// Hand the list its per-line sizes without recomputing them —
+    /// e.g. the table a [`DataListCache::get_or_build`] returned, so a
+    /// page whose items did not change reuses it across frames
+    /// (008 AC1). Lines are [`LIST_ROW_HEIGHT`] / [`LIST_GROUP_HEIGHT`]
+    /// unless overridden (see [`Self::row_heights`]).
+    pub fn sizes(mut self, sizes: Rc<Vec<Size<Pixels>>>) -> Self {
+        self.sizes = Some(sizes);
         self
+    }
+
+    /// Override the per-line heights: `f` returns a line's height in px
+    /// (3.58: the Rules page's in-row editor is taller than a plain
+    /// row). Default lines are [`LIST_ROW_HEIGHT`] /
+    /// [`LIST_GROUP_HEIGHT`]. A page that re-renders with unchanged
+    /// items should compute the table once and hand it to
+    /// [`Self::sizes`] instead (008 AC1).
+    pub fn row_heights(self, f: impl Fn(&DataItem) -> f32) -> Self {
+        let sizes = Rc::new(build_sizes(&self.items, f));
+        self.sizes(sizes)
     }
 
     /// Skip the built-in heading row (3.58). The page is then responsible
@@ -656,13 +774,35 @@ impl<V: Render> RenderOnce for DataList<V> {
 
         let columns = self.columns.clone();
         let items = self.items.clone();
-        let sizes = self.sizes.clone();
+        // 008 AC1: the page's cached table when it handed one in;
+        // otherwise the default table, computed once for this render.
+        let sizes = match self.sizes {
+            Some(sizes) => sizes,
+            None => Rc::new(build_sizes(&self.items, default_line_height)),
+        };
         let cells = self.cells.clone();
         let on_pass = self.on_pass.clone();
         let actions = self.actions.clone();
         let actions_width = self.actions_width;
         let on_toggle = self.on_toggle.clone();
         let on_row = self.on_row.clone();
+        // 008 AC3: this list's element-id namespaces — one pair of
+        // names per render, so every row's id is an `(name, ix)` tuple
+        // instead of a `format!`ed string. The list's `selector` keys
+        // them, so simultaneous lists never collide.
+        let list_id = self
+            .selector
+            .clone()
+            .unwrap_or_else(|| SharedString::from("financi-data-list"));
+        let row_ns = SharedString::from(format!("{list_id}:row"));
+        let cell_ns = SharedString::from(format!("{list_id}:cell"));
+        let ncols = columns.len();
+        // 008 AC2: rows carry a hover listener only when the list has
+        // an actions column; it records the hovered row in
+        // [`ListHovers`] and re-renders `host`, so the row closure
+        // builds actions for that row alone.
+        let hover_actions = actions.is_some() && actions_width.is_some();
+        let host = self.host.clone();
         let total = items.len();
         // 3.105: `VirtualList` calls the row closure twice per frame —
         // once from `request_layout` to measure one row (gpui-base's
@@ -681,7 +821,7 @@ impl<V: Render> RenderOnce for DataList<V> {
         let list = v_virtual_list(
             self.host.clone(),
             "financi-data-list",
-            self.sizes.clone(),
+            sizes.clone(),
             move |view, range, window, cx| {
                 let n = calls.get();
                 calls.set(n + 1);
@@ -695,11 +835,16 @@ impl<V: Render> RenderOnce for DataList<V> {
                     f(view, range.clone());
                 }
                 let start = range.start;
+                // 008 AC2: the row whose actions this pass builds.
+                let hovered = cx
+                    .try_global::<ListHovers>()
+                    .and_then(|g| g.0.get(&list_id).copied());
                 let mut lines = Vec::with_capacity(range.len());
                 for (i, item) in items[range].iter().enumerate() {
-                    let is_last = start + i + 1 == total;
+                    let row_ix = start + i;
+                    let is_last = row_ix + 1 == total;
                     // The line's own height from the sizes table (40 px
-                    // rows and 36 px groups unless [`DataList::sizes`]
+                    // rows and 36 px groups unless [`DataList::row_heights`]
                     // overrode them), so taller in-line content fits.
                     let line_h = sizes[start + i].height;
                     let painted = cells(view, item, measuring, window, cx);
@@ -709,7 +854,6 @@ impl<V: Render> RenderOnce for DataList<V> {
                             selected,
                             selector,
                         } => {
-                            let group = format!("financi-list-row-{selector}");
                             let selected = *selected;
                             // 3.58: a line that paints exactly one cell
                             // spans the full row (a page's in-line editor);
@@ -726,7 +870,7 @@ impl<V: Render> RenderOnce for DataList<V> {
                                 .when(!is_last, |r| r.border_b_1().border_color(border))
                                 .hover(move |s| if selected { s } else { s.bg(list_hover) })
                                 .when(selected, |s| s.bg(list_active))
-                                .group(group.as_str())
+                                .group(ROW_GROUP_NAME)
                                 .debug_selector({
                                     let s = selector.clone();
                                     move || s.clone()
@@ -749,8 +893,7 @@ impl<V: Render> RenderOnce for DataList<V> {
                                             list_cell(
                                                 &columns[j.min(columns.len() - 1)],
                                                 cell,
-                                                selector,
-                                                j,
+                                                (cell_ns.clone(), row_ix * ncols + j).into(),
                                             )
                                         })
                                         .collect()
@@ -758,32 +901,70 @@ impl<V: Render> RenderOnce for DataList<V> {
                             if let (Some(f), Some(w)) = (&actions, actions_width)
                                 && !single
                             {
-                                let painted = f(view, item, window, cx);
-                                row = row.child(
-                                    div()
-                                        .w(px(w))
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_end()
-                                        .gap_1()
+                                // 008 AC2: every row reserves the actions
+                                // width, but only the hovered row's actions
+                                // closure runs; the rest paint a spacer.
+                                let mut acts = div()
+                                    .w(px(w))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_end()
+                                    .gap_1();
+                                if hovered == Some(row_ix) {
+                                    acts = acts
                                         .invisible()
-                                        .group_hover(group.as_str(), |s| s.visible())
-                                        .children(painted),
-                                );
-                            }
-                            match &on_row {
-                                None => row.into_any_element(),
-                                Some(f) => {
-                                    let f = f.clone();
-                                    let ix = *id;
-                                    row.id(SharedString::from(format!("financi-row-{selector}")))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            f(this, ix, window, cx)
-                                        }))
-                                        .into_any_element()
+                                        .group_hover(ROW_GROUP_NAME, |s| s.visible())
+                                        .children(f(view, item, window, cx));
                                 }
+                                row = row.child(acts);
+                            }
+                            // 008 AC2: the row's `(name, ix)` state id
+                            // doubles as the gate for `on_hover` (which
+                            // needs a stateful element): the listener
+                            // records the hover and re-renders, and the
+                            // frame after builds this row's actions alone.
+                            if hover_actions || on_row.is_some() {
+                                let mut srow = row.id((row_ns.clone(), row_ix));
+                                if hover_actions {
+                                    let hovers = list_id.clone();
+                                    let host = host.clone();
+                                    srow = srow.on_hover(move |&over, _window, cx| {
+                                        // Sticky: only a hover *start*
+                                        // moves the entry; an end leaves
+                                        // this row built. A row action can
+                                        // open a popover (queue's Edit
+                                        // rule), whose element state lives
+                                        // in the action — clearing on the
+                                        // hover-end that fires when the
+                                        // pointer travels into the popup
+                                        // would unmount the trigger and
+                                        // close the popover mid-click.
+                                        if !over {
+                                            return;
+                                        }
+                                        let table = cx.default_global::<ListHovers>();
+                                        if table.0.get(&hovers) == Some(&row_ix) {
+                                            return;
+                                        }
+                                        table.0.insert(hovers.clone(), row_ix);
+                                        host.update(cx, |_, cx| cx.notify());
+                                    });
+                                }
+                                match &on_row {
+                                    None => srow.into_any_element(),
+                                    Some(f) => {
+                                        let f = f.clone();
+                                        let ix = *id;
+                                        srow.cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                f(this, ix, window, cx)
+                                            }))
+                                            .into_any_element()
+                                    }
+                                }
+                            } else {
+                                row.into_any_element()
                             }
                         }
                         DataItem::Group {
@@ -793,7 +974,6 @@ impl<V: Render> RenderOnce for DataList<V> {
                             count,
                             selector,
                         } => {
-                            let group = format!("financi-list-group-{selector}");
                             let mut head = div()
                                 .w_full()
                                 .h(line_h)
@@ -804,14 +984,14 @@ impl<V: Render> RenderOnce for DataList<V> {
                                 .text_sm()
                                 .bg(muted_bg)
                                 .when(!is_last, |r| r.border_b_1().border_color(border))
-                                .group(group.as_str())
+                                .group(GROUP_HEADER_NAME)
                                 .debug_selector({
                                     let s = selector.clone();
                                     move || s.clone()
                                 });
                             let toggle_sel = format!("{selector}:toggle");
                             let chevron = div()
-                                .id(SharedString::from(format!("financi-group-toggle-{id}")))
+                                .id(ElementId::named_usize("financi-group-toggle", *id as usize))
                                 .flex_none()
                                 .cursor_pointer()
                                 .debug_selector(move || toggle_sel.clone())
@@ -853,10 +1033,16 @@ impl<V: Render> RenderOnce for DataList<V> {
                                 head = head.child(div().flex_1().min_w_0());
                             }
                             for (j, cell) in painted.into_iter().enumerate() {
-                                head =
-                                    head.child(list_cell(&columns[n - k + j], cell, selector, j));
+                                head = head.child(list_cell(
+                                    &columns[n - k + j],
+                                    cell,
+                                    (cell_ns.clone(), row_ix * ncols + j).into(),
+                                ));
                             }
                             if let (Some(f), Some(w)) = (&actions, actions_width) {
+                                // 008 AC2: a group header always builds
+                                // its actions — the chevron row is the
+                                // group's whole UI, and headers are few.
                                 let painted = f(view, item, window, cx);
                                 head = head.child(
                                     div()
@@ -867,7 +1053,7 @@ impl<V: Render> RenderOnce for DataList<V> {
                                         .justify_end()
                                         .gap_1()
                                         .invisible()
-                                        .group_hover(group.as_str(), |s| s.visible())
+                                        .group_hover(GROUP_HEADER_NAME, |s| s.visible())
                                         .children(painted),
                                 );
                             }

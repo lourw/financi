@@ -220,6 +220,29 @@ fn an_empty_database_shows_the_import_prompt(cx: &mut TestAppContext) {
 fn clear_filters_restores_a_table_emptied_by_search(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |c| {
         settings::set(c, UI_DATE_RANGE, "all").unwrap();
+        // 008 T4: one transaction dated today, so the rolling default
+        // range "Clear all" lands on is never empty whatever the run date.
+        let acct = create_account(c, "amex", "Seed", AccountKind::CreditCard).unwrap();
+        c.execute(
+            "INSERT INTO imports (account_id, parser_id, file_name, imported_at, header_raw,
+                                  encoding, has_bom, line_ending, trailing_newline, row_count)
+             VALUES (?1, 'amex', 'seed.csv', '2026-11-01', X'00', 'utf-8', 0, 'lf', 0, 0)",
+            [acct],
+        )
+        .unwrap();
+        let today = chrono::Local::now()
+            .date_naive()
+            .format("%Y-%m-%d")
+            .to_string();
+        seed_txn(
+            c,
+            c.last_insert_rowid(),
+            acct,
+            0,
+            &today,
+            -100,
+            "SEED TODAY",
+        );
     });
     wait_until(cx, "all-time range restored", |cx| {
         dash(cx, &shell).read(cx).filter.date_range == DateRange::Preset(DatePreset::AllTime)
@@ -229,8 +252,21 @@ fn clear_filters_restores_a_table_emptied_by_search(cx: &mut TestAppContext) {
     // hidden page reloads (3.82).
     cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Dashboard, cx)));
     wait_until(cx, "import shows", |cx| {
-        dash(cx, &shell).read(cx).row_count == 100
+        dash(cx, &shell).read(cx).row_count == 101
     });
+
+    // "Clear all" lands on the default rolling range, so the restored
+    // count is whatever that window holds on the run date — capture it
+    // by visiting that range once (008 T4: no fixed fixture count can
+    // survive the window moving).
+    with_window(cx, handle, |window, cx| {
+        dash(cx, &shell).update(cx, |d, cx| {
+            d.change_date_preset(DatePreset::Last3Months, window, cx)
+        });
+    });
+    wait_idle(cx, &shell);
+    let restored = cx.update(|cx| dash(cx, &shell).read(cx).row_count);
+    assert!(restored > 0, "the default range holds at least today's row");
 
     with_window(cx, handle, |window, cx| {
         dash(cx, &shell).update(cx, |d, cx| {
@@ -240,7 +276,7 @@ fn clear_filters_restores_a_table_emptied_by_search(cx: &mut TestAppContext) {
         });
     });
     wait_until(cx, "search empties the table", |cx| {
-        dash(cx, &shell).read(cx).row_count == 0 && shell.read(cx).total_visible == 102
+        dash(cx, &shell).read(cx).row_count == 0 && shell.read(cx).total_visible == 103
     });
     cx.update(|cx| {
         assert_eq!(
@@ -253,7 +289,7 @@ fn clear_filters_restores_a_table_emptied_by_search(cx: &mut TestAppContext) {
         dash(cx, &shell).update(cx, |d, cx| d.clear_all_filters(window, cx));
     });
     wait_until(cx, "clear filters restores the rows", |cx| {
-        dash(cx, &shell).read(cx).row_count == 100
+        dash(cx, &shell).read(cx).row_count == restored
     });
     cx.update(|cx| {
         let d = dash(cx, &shell).read(cx);

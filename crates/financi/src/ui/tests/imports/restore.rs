@@ -20,7 +20,7 @@ fn answer_restore(cx: &mut TestAppContext, handle: AnyWindowHandle, zip: Option<
 /// an id into the replaced data — is dropped (5.3).
 #[gpui::test]
 fn restore_replaces_the_data_and_resets_transient_state(cx: &mut TestAppContext) {
-    let (handle, shell) = open_shell_on_file(cx, |_| {});
+    let (handle, shell) = open_shell_on_file(cx, seed_all_time);
     wait_idle(cx, &shell);
     import_demo_file(cx, handle, &shell, "amex-sep-oct.csv", "Amex");
     // 3.82: the import switched to the Imports page; go back, where the
@@ -85,7 +85,7 @@ fn restore_replaces_the_data_and_resets_transient_state(cx: &mut TestAppContext)
 /// and the error toast stays until closed (5.3).
 #[gpui::test]
 fn restore_of_a_file_that_is_not_an_export_stays_until_closed(cx: &mut TestAppContext) {
-    let (handle, shell) = open_shell_on_file(cx, |_| {});
+    let (handle, shell) = open_shell_on_file(cx, seed_all_time);
     wait_idle(cx, &shell);
     import_demo_file(cx, handle, &shell, "amex-sep-oct.csv", "Amex");
     // 3.82: the import switched to the Imports page; go back, where the
@@ -167,7 +167,7 @@ fn the_empty_state_offers_restore_from_export(cx: &mut TestAppContext) {
 /// is superseded — its late result never overwrites the restored view.
 #[gpui::test]
 fn restore_supersedes_an_in_flight_dashboard_load(cx: &mut TestAppContext) {
-    let (handle, shell) = open_shell_on_file(cx, |_| {});
+    let (handle, shell) = open_shell_on_file(cx, seed_all_time);
     wait_idle(cx, &shell);
     import_demo_file(cx, handle, &shell, "amex-sep-oct.csv", "Amex");
     // 3.82: the import switched to the Imports page; go back, where the
