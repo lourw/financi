@@ -3,7 +3,7 @@
 //! design-system components (`docs/ui-conventions.md` → *Components*).
 
 use super::*;
-use financi_db::{DbError, on_db_typed};
+use financi_db::{DbError, on_db_typed, undo};
 use gpui_kit::base::{
     Scrollbar, Toast, ToastManager, ToastMotion, ToastOptions, ToastStack, ToastStackState,
     ToastTransitionStatus,
@@ -1337,11 +1337,14 @@ const TOAST_TICK: Duration = Duration::from_millis(100);
 /// writes on one or two lines.
 const TOAST_W: f32 = 360.;
 
-/// 3.27: one toast in the manager — its text and whether it is an error
-/// (error text uses `danger` and the toast persists until dismissed).
+/// 3.27: one toast in the manager — its text, whether it is an error
+/// (error text uses `danger` and the toast persists until dismissed),
+/// and 022 T3: the undo-journal action id of the write it reports —
+/// `Some` gives the card an Undo button.
 pub(super) struct ToastMessage {
     pub(super) message: SharedString,
     pub(super) is_error: bool,
+    pub(super) undo: Option<i64>,
 }
 
 /// 3.85: the toast stack as a child entity of [`Shell`] of its own. The
@@ -1360,16 +1363,20 @@ pub(super) struct ToastLayer {
     /// A virtual clock the ticker owns (see [`ToastLayer::tick`]).
     clock: Instant,
     task: Option<Task<()>>,
+    /// 022 T3: the toast's Undo button resolves the `Shell` at click time
+    /// (the pages' weak-handle pattern) — the layer owns no worker.
+    shell: WeakEntity<Shell>,
 }
 
 impl ToastLayer {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(shell: WeakEntity<Shell>) -> Self {
         ToastLayer {
             manager: ToastManager::new(ToastMotion::sonner()),
             stack: ToastStackState::default(),
             next_id: 0,
             clock: Instant::now(),
             task: None,
+            shell,
         }
     }
 
@@ -1377,20 +1384,41 @@ impl ToastLayer {
     /// dismisses itself after [`TOAST_TIMEOUT`]. Every former
     /// `self.status = Some((msg, false))` call site goes through here.
     pub(super) fn notify_ok(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.push_toast(message.into(), false, cx);
+        self.push_toast(message.into(), false, None, cx);
     }
 
     /// Failure feedback: a toast that stays until the user closes it.
     pub(super) fn notify_err(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.push_toast(message.into(), true, cx);
+        self.push_toast(message.into(), true, None, cx);
     }
 
-    fn push_toast(&mut self, message: SharedString, is_error: bool, cx: &mut Context<Self>) {
+    /// 022 T3: success feedback for an undoable write — the toast carries
+    /// the action's journal id and shows an Undo button.
+    pub(super) fn notify_undoable(
+        &mut self,
+        message: impl Into<SharedString>,
+        action_id: i64,
+        cx: &mut Context<Self>,
+    ) {
+        self.push_toast(message.into(), false, Some(action_id), cx);
+    }
+
+    fn push_toast(
+        &mut self,
+        message: SharedString,
+        is_error: bool,
+        undo: Option<i64>,
+        cx: &mut Context<Self>,
+    ) {
         let id = self.next_id;
         self.next_id += 1;
         self.manager.push(
             id,
-            ToastMessage { message, is_error },
+            ToastMessage {
+                message,
+                is_error,
+                undo,
+            },
             ToastOptions {
                 timeout: if is_error { None } else { Some(TOAST_TIMEOUT) },
             },
@@ -1405,6 +1433,17 @@ impl ToastLayer {
         if self.manager.dismiss(&id, self.clock) {
             self.tick(cx);
             cx.notify();
+        }
+    }
+
+    /// 022 T3: the toast's Undo button — dismiss the card and hand the
+    /// journal id to the shell, which runs the undo on the worker.
+    fn undo_toast(&mut self, id: u64, action_id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_toast(id, cx);
+        if let Some(shell) = self.shell.upgrade() {
+            shell.update(cx, |this, cx| {
+                this.undo_journal_action(Some(action_id), window, cx)
+            });
         }
     }
 
@@ -1503,6 +1542,31 @@ impl Render for ToastLayer {
             .w(px(TOAST_W));
         for (id, toast, status) in self.manager.iter() {
             let id = *id;
+            let undo = toast.undo;
+            // 022 T3: an undoable toast gets an "Undo" ghost button (the
+            // history row's xsmall pattern, ui-conventions *Feedback*)
+            // between the text and the dismiss "×".
+            let text_row = h_flex().gap_2().items_start().child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .child(toast.message.clone()),
+            );
+            let text_row = match undo {
+                Some(action_id) => text_row.child(
+                    Button::new(format!("toast-undo-{id}"))
+                        .xsmall()
+                        .ghost()
+                        .icon(IconName::Undo2)
+                        .label("Undo")
+                        .debug_selector(move || format!("toast:undo:{action_id}"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.undo_toast(id, action_id, window, cx);
+                        })),
+                ),
+                None => text_row,
+            };
             stack = stack.item(
                 id,
                 Toast::new(format!("toast-{id}"))
@@ -1526,19 +1590,7 @@ impl Render for ToastLayer {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.dismiss_toast(id, cx);
                             }))
-                            .child(
-                                h_flex()
-                                    .gap_2()
-                                    .items_start()
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_sm()
-                                            .child(toast.message.clone()),
-                                    )
-                                    .child(div().flex_none().child("×")),
-                            ),
+                            .child(text_row.child(div().flex_none().child("×"))),
                     ),
             );
         }
@@ -1562,6 +1614,108 @@ impl Shell {
         self.toasts
             .update(cx, |layer, cx| layer.notify_err(message, cx));
     }
+
+    /// 022 T3: success feedback for an undoable write — the toast carries
+    /// the write's journal id and shows an Undo button.
+    pub(super) fn notify_undoable(
+        &mut self,
+        message: impl Into<SharedString>,
+        action_id: i64,
+        cx: &mut Context<Self>,
+    ) {
+        let message = message.into();
+        self.toasts.update(cx, |layer, cx| {
+            layer.notify_undoable(message, action_id, cx)
+        });
+    }
+
+    /// 022 T4: point *Edit ▸ Undo* at the newest journaled action. The
+    /// menu bar is rebuilt only when the head actually changes; `None`
+    /// (empty journal) is the plain, disabled "Undo".
+    pub(super) fn set_undo_menu(&mut self, next: Option<(i64, SharedString)>, cx: &mut App) {
+        if self.undo_menu == next {
+            return;
+        }
+        self.undo_menu = next;
+        cx.set_menus(app_menus(
+            self.undo_menu.as_ref().map(|(_, label)| label.as_ref()),
+        ));
+    }
+
+    /// 022 T4: re-read the journal head after a write landed (the pages'
+    /// `Changed` events) — the Edit menu names the newest action whatever
+    /// wrote it, journaled toasts or not.
+    pub(super) fn refresh_undo_menu(&mut self, cx: &mut Context<Self>) {
+        let db = self.db.clone();
+        cx.spawn(async move |this, cx| {
+            let latest = on_db_typed(&db, |c| Ok::<_, DbError>(latest_undo_action(c)))
+                .await
+                .ok()
+                .flatten();
+            let _ = this.update(cx, |this, cx| {
+                this.set_undo_menu(latest.map(|(id, label)| (id, label.into())), cx);
+            });
+        })
+        .detach();
+    }
+
+    /// 022 T3: undo one journal action — `Some(id)` comes from a toast's
+    /// Undo button, `None` means "the most recent" (Ctrl+Z and *Edit ▸
+    /// Undo*). The label is read before the replay (`undo_action` deletes
+    /// the action's row) in the same worker job, so the two can never
+    /// interleave with another write. A success reloads every domain and
+    /// toasts "Undid <label>"; an empty journal is a no-op (like the
+    /// import undo); a refusal (`UndoBlocked`, …) toasts the error.
+    pub(super) fn undo_journal_action(
+        &mut self,
+        action: Option<i64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let db = self.db.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = on_db_typed(&db, move |c| {
+                let id = match action {
+                    Some(id) => Some(id),
+                    None => latest_undo_action(c).map(|(id, _)| id),
+                };
+                let Some(id) = id else { return Ok(None) };
+                let label: String =
+                    c.query_row("SELECT label FROM undo_actions WHERE id = ?1", [id], |r| {
+                        r.get(0)
+                    })?;
+                undo::undo_action(c, id)?;
+                // 022 T4: the new journal head rides back with the label —
+                // the Edit menu falls to it, or greys out, in the same beat.
+                Ok(Some((label, latest_undo_action(c))))
+            })
+            .await;
+            let _ = this.update_in(cx, |this, window, cx| match outcome {
+                Ok(Some((label, next))) => {
+                    this.set_undo_menu(next.map(|(id, label)| (id, label.into())), cx);
+                    this.changed(Domains::ALL, window, cx);
+                    this.notify_ok(format!("Undid {label}"), cx);
+                }
+                // The journal was empty: the menu is (now) the disabled
+                // "Undo" — the same no-op the undo itself is.
+                Ok(None) => this.set_undo_menu(None, cx),
+                Err(e) => this.notify_err(e.to_string(), cx),
+            });
+        })
+        .detach();
+    }
+}
+
+/// 022 T4: the most recent journaled action — `(id, label)` — or `None`
+/// when the journal is empty. The Edit menu's head, and the target of a
+/// label-less undo (022 T3).
+fn latest_undo_action(conn: &Connection) -> Option<(i64, String)> {
+    conn.query_row(
+        "SELECT id, label FROM undo_actions ORDER BY id DESC LIMIT 1",
+        [],
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+    )
+    .ok()
 }
 
 /// Run `f` on the database thread, flattening worker and query errors.
@@ -1582,6 +1736,51 @@ where
     // The wrapper never returns `Err` on its own: the only errors
     // `on_db_typed` can produce here are `JobPanicked` and `WorkerGone`.
     let wrapped = move |c: &mut Connection| Ok::<_, DbError>(f(c).map_err(|e| e.to_string()));
+    match on_db_typed(db, wrapped).await {
+        Ok(result) => result,
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// `on_db` for writes that should land in the undo journal (022): the
+/// closure runs between `begin_action` and `end_action`, so every tracked
+/// row change it commits is journaled as one undo action. The action id
+/// comes back with the value — the toast's Undo button (022 T3) names it.
+/// A closure that fails discards the action: its own SQL transaction
+/// rolled the changes back, so there is nothing to undo.
+pub(super) async fn on_db_undoable<R, E, F>(
+    db: &DbWorker,
+    label: impl Into<String>,
+    f: F,
+) -> Result<(R, i64), String>
+where
+    R: Send + 'static,
+    E: std::fmt::Display + Send + 'static,
+    F: FnOnce(&mut Connection) -> Result<R, E> + Send + 'static,
+{
+    let label = label.into();
+    // Same flattening as `on_db`: only `JobPanicked`/`WorkerGone` come
+    // from the worker, everything else becomes the message it carries.
+    let wrapped = move |c: &mut Connection| -> Result<Result<(R, i64), String>, DbError> {
+        let id = match undo::begin_action(c, &label) {
+            Ok(id) => id,
+            Err(e) => return Ok(Err(e.to_string())),
+        };
+        match f(c) {
+            // `f` committed, so the write is real: an `end_action`
+            // failure (I/O-only) must not make the UI treat the change
+            // as failed. At worst the action escapes the empty-drop and
+            // trim, and the next `begin_action` re-clears `_undo_active`.
+            Ok(v) => {
+                let _ = undo::end_action(c);
+                Ok(Ok((v, id)))
+            }
+            Err(e) => {
+                let _ = undo::discard_action(c);
+                Ok(Err(e.to_string()))
+            }
+        }
+    };
     match on_db_typed(db, wrapped).await {
         Ok(result) => result,
         Err(e) => Err(e.to_string()),

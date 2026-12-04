@@ -1,0 +1,290 @@
+{
+  "version": 1,
+  "id": 22,
+  "slug": "undo-data-changes-from-the-toast-and-wit",
+  "title": "Undo data changes from the toast and with Ctrl+Z",
+  "kind": "feat",
+  "scope": "undo",
+  "priority": 2,
+  "status": "merged",
+  "park_reason": "",
+  "base": "029fbf157f595ef23891c290fee3d154455872a6",
+  "created": 1795850775.666273,
+  "updated": 1796378859.528106,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Trigger-based undo log in financi-db",
+      "covers": "AC1,AC3",
+      "deps": "",
+      "status": "verified",
+      "sha": "c3eccc1275729259501ddae8e386c37e4cfe4ace",
+      "note": "Trigger-based undo journal (0007 + undo.rs + 13 tests) done; gate PASS on format/lint/test.",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Make the existing write paths undoable actions",
+      "covers": "AC2,AC3",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "6d77f1d888d5076dbbbb60b1a36452fd996f6ec7",
+      "note": "Journal transfer_reviews (INSERT/DELETE triggers) + include it in the AC2 dump; new engine-rewrite regression test; ignore post-commit end_action error in on_db_undoable; gate PASS.",
+      "fixes": 1
+    },
+    {
+      "n": 3,
+      "title": "Toast Undo button, Ctrl+Z and Edit menu",
+      "covers": "AC4,AC5,AC6",
+      "deps": "T2",
+      "status": "verified",
+      "sha": "7f08ae156185c3ad310f70ad5db6fa4d1a9e5726",
+      "note": "Toast Undo button, Ctrl+Z/Edit-menu undo, docs and both required tests complete; gate PASS (format, lint, test).",
+      "fixes": 2
+    },
+    {
+      "n": 4,
+      "title": "Dynamic Edit menu Undo item with action label and disabled state",
+      "covers": "AC5",
+      "deps": "",
+      "status": "verified",
+      "sha": "8e7d4600d9cd23b2594d98866872334b4f9d2e1b",
+      "note": "Dynamic Edit-menu Undo item shipped (label + disabled state); 2 tests (1 updated, 1 new) pass; gate green (format, lint, test).",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 18,
+    "cost_usd": 0,
+    "secs": 36407.814460853,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1795850775.667925,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1795850775.719538,
+      "kind": "doc",
+      "msg": "imported plan (3 tasks)"
+    },
+    {
+      "ts": 1795850775.7226908,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1796342449.5329223,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1796342449.5524375,
+      "task": 1,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi-db/src/lib.rs:160-245` → `crates/financi-db/src/lib.rs:163-248`"
+    },
+    {
+      "ts": 1796345876.4876957,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796345887.3128765,
+      "task": 1,
+      "kind": "commit",
+      "msg": "c3eccc12 4 files changed, 704 insertions(+)"
+    },
+    {
+      "ts": 1796346582.8132255,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796346593.270688,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796346593.295834,
+      "task": 2,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/widgets.rs:1385-1410` → `crates/financi/src/ui/widgets.rs:1573-1598`"
+    },
+    {
+      "ts": 1796351249.4944735,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796351262.0578454,
+      "task": 2,
+      "kind": "commit",
+      "msg": "6982f02f 10 files changed, 489 insertions(+), 33 deletions(-)"
+    },
+    {
+      "ts": 1796352219.4002106,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796352230.3597555,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: Undoing pair/unpair/Not-a-transfer leaves transfer_reviews mutated (not journaled, and omitted from the test dumps), so AC2's exact-restore fails for those three actions"
+    },
+    {
+      "ts": 1796354801.7262158,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796354826.770019,
+      "task": 2,
+      "kind": "commit",
+      "msg": "6d77f1d8 3 files changed, 87 insertions(+), 11 deletions(-)"
+    },
+    {
+      "ts": 1796355822.9893668,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796355857.8192782,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796355857.8453913,
+      "task": 3,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/widgets.rs:1160-1260` → `crates/financi/src/ui/widgets.rs:1348-1448`"
+    },
+    {
+      "ts": 1796355857.856366,
+      "task": 3,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/mod.rs:590-640` → `crates/financi/src/ui/mod.rs:591-641`"
+    },
+    {
+      "ts": 1796357574.1842384,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796366464.2771475,
+      "task": 3,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796369988.4892673,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796369990.0575733,
+      "task": 3,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796370265.7914026,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796370275.5687566,
+      "task": 3,
+      "kind": "commit",
+      "msg": "7f08ae15 13 files changed, 353 insertions(+), 37 deletions(-)"
+    },
+    {
+      "ts": 1796373544.0979428,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796373562.8533394,
+      "task": 3,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796373562.855992,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796374163.029703,
+      "task": 4,
+      "kind": "task",
+      "msg": "added: Dynamic Edit menu Undo item with action label and disabled state"
+    },
+    {
+      "ts": 1796374163.034137,
+      "kind": "status",
+      "msg": "building (tasks reopened)"
+    },
+    {
+      "ts": 1796374412.9710433,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796377905.5805244,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796377912.5301979,
+      "task": 4,
+      "kind": "commit",
+      "msg": "8e7d4600 9 files changed, 185 insertions(+), 32 deletions(-)"
+    },
+    {
+      "ts": 1796378556.2770445,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796378573.3859048,
+      "task": 4,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796378573.3884895,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796378853.2017796,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1796378859.529507,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

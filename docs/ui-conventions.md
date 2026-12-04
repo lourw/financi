@@ -237,6 +237,11 @@ or changing the selection disarms it. No modals, no native alerts.
   burst stacks (newest in front), never replaces.
 - Card: one line of `text_sm` on `popover`, `border`, `radius`; error text
   `danger`, else `foreground`. Clicking the card dismisses it.
+- **Undoable writes carry an "Undo" button** (022): a success toast for a
+  journaled data change puts an xsmall ghost `Undo` button (icon
+  `Undo2`, like the history row's) beside the dismiss "×". It reverts
+  that one action, reloads every section, and toasts "Undid <label>",
+  where `<label>` is the action's journal label.
 - Errors say what happened and what to do next ("Pick an account before
   importing").
 
@@ -256,6 +261,11 @@ or changing the selection disarms it. No modals, no native alerts.
   never a global key handler.
 - Enter submits the focused form.
 - ⌘O import, ⌘E export.
+- ⌘Z / Ctrl+Z undoes the last journaled data change (022); a focused
+  text input keeps its own undo instead. *Edit ▸ Undo <label>* is the
+  menu twin (macOS): it names the most recent journal action and is
+  greyed out when there is nothing to undo (022 T4); elsewhere the
+  shortcut and the toast's Undo button are the paths.
 
 ### Filtering and hints
 

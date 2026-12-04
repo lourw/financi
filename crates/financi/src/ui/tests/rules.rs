@@ -1132,6 +1132,115 @@ fn delete_rule_needs_two_clicks_and_uncategorizes_its_rows(cx: &mut TestAppConte
     });
 }
 
+/// 022 T3: Ctrl+Z (no text input focused) undoes the most recent journal
+/// action — the deleted rule comes back with its rows' categories, and the
+/// shell toasts "Undid <label>".
+#[gpui::test]
+fn ctrl_z_undoes_last_rule_delete(cx: &mut TestAppContext) {
+    let (handle, shell, rule, first, _second) = open_rule_fixture(cx);
+    with_window(cx, handle, |window, cx| {
+        shell.update(cx, |s, cx| {
+            s.rules_page
+                .update(cx, |p, cx| p.arm_delete_rule(rule, window, cx))
+        });
+    });
+    with_window(cx, handle, |window, cx| {
+        shell.update(cx, |s, cx| {
+            s.rules_page
+                .update(cx, |p, cx| p.arm_delete_rule(rule, window, cx))
+        });
+    });
+    wait_until(cx, "the rule deleted", |cx| shell.read(cx).rules.is_empty());
+
+    // Actions dispatch along the focus path; the page root — not a text
+    // input, which keeps its own Ctrl+Z (022 T3).
+    let root = cx.update(|cx| shell.read(cx).categories_view.read(cx).focus.clone());
+    with_window(cx, handle, |window, cx| window.focus(&root, cx));
+    cx.simulate_keystrokes(handle, "ctrl-z");
+
+    wait_until(cx, "the undo brought the rule back", |cx| {
+        shell.read(cx).rules.len() == 1
+            && last_toast(&shell, cx)
+                .as_ref()
+                .is_some_and(|(t, _)| t == "Undid delete rule COFFEE")
+    });
+    cx.update(|cx| {
+        let s = shell.read(cx);
+        assert_eq!(s.rules[0].pattern, "COFFEE");
+        assert_eq!(
+            s.cat_counts.get(&first).copied().unwrap_or(0),
+            2,
+            "the rule's rows are categorized again"
+        );
+        assert_eq!(s.uncategorized_visible, 0);
+    });
+}
+
+/// 022 T4: *Edit ▸ Undo <label>* tracks the journal — after a journaled
+/// write the item names that action and is enabled; after the Ctrl+Z that
+/// undoes it, the item is back to the plain "Undo" and disabled.
+#[gpui::test]
+fn the_edit_menu_names_the_last_undoable_action(cx: &mut TestAppContext) {
+    let (handle, shell, rule, _first, _second) = open_rule_fixture(cx);
+
+    // The Edit menu's single item as the menu bar holds it, and whether
+    // it is greyed out.
+    fn edit_undo_item(cx: &App) -> (String, bool) {
+        let menus = cx.get_menus().expect("menus set");
+        let edit = menus
+            .iter()
+            .find(|m| m.name.as_ref() == "Edit")
+            .expect("Edit menu");
+        match edit.items.first() {
+            Some(OwnedMenuItem::Action { name, disabled, .. }) => (name.to_string(), *disabled),
+            _ => panic!("the Edit menu's one item is an action"),
+        }
+    }
+
+    // Fresh shell: the journal is cleared at startup, so the item is the
+    // plain "Undo" and disabled.
+    cx.update(|cx| {
+        let (name, disabled) = edit_undo_item(cx);
+        assert_eq!(name, "Undo");
+        assert!(disabled, "nothing to undo on a fresh shell");
+    });
+
+    // Delete the rule: arm, then delete (as in ctrl_z_undoes_last_rule_delete).
+    with_window(cx, handle, |window, cx| {
+        shell.update(cx, |s, cx| {
+            s.rules_page
+                .update(cx, |p, cx| p.arm_delete_rule(rule, window, cx))
+        });
+    });
+    with_window(cx, handle, |window, cx| {
+        shell.update(cx, |s, cx| {
+            s.rules_page
+                .update(cx, |p, cx| p.arm_delete_rule(rule, window, cx))
+        });
+    });
+    wait_until(cx, "the rule deleted", |cx| shell.read(cx).rules.is_empty());
+
+    // The menu now names the journaled delete and is enabled.
+    wait_until(cx, "the Edit menu names the delete", |cx| {
+        let (name, disabled) = edit_undo_item(cx);
+        !disabled && name == "Undo delete rule COFFEE"
+    });
+
+    // Ctrl+Z undoes it — the page root has focus, not a text input.
+    let root = cx.update(|cx| shell.read(cx).categories_view.read(cx).focus.clone());
+    with_window(cx, handle, |window, cx| window.focus(&root, cx));
+    cx.simulate_keystrokes(handle, "ctrl-z");
+    wait_until(cx, "the undo brought the rule back", |cx| {
+        shell.read(cx).rules.len() == 1
+    });
+
+    // The journal is empty again: the item falls back to a disabled "Undo".
+    wait_until(cx, "the Edit menu greys out again", |cx| {
+        let (name, disabled) = edit_undo_item(cx);
+        disabled && name == "Undo"
+    });
+}
+
 /// 3.24: the armed delete is transient like the page's other two-click
 /// confirmations — selecting a category disarms it, and so does switching
 /// pages (which also closes an open rule editor).

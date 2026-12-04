@@ -1029,7 +1029,11 @@ impl ImportsPage {
     /// Feedback goes to the shell's toast stack (3.79: a page never owns
     /// window chrome).
     fn toast(&mut self, message: String, error: bool, cx: &mut Context<Self>) {
-        cx.emit(PageEvent::Toast { message, error });
+        cx.emit(PageEvent::Toast {
+            message,
+            error,
+            undo: None,
+        });
     }
 }
 
@@ -1098,6 +1102,7 @@ impl ImportsPage {
                                         cx.emit(PageEvent::Toast {
                                             message: message.clone(),
                                             error: *is_error,
+                                            undo: None,
                                         });
                                         this.import = None;
                                         cx.emit(PageEvent::Refresh);
@@ -1125,6 +1130,7 @@ impl ImportsPage {
                     Err(e) => cx.emit(PageEvent::Toast {
                         message: e.to_string(),
                         error: true,
+                        undo: None,
                     }),
                 }
                 cx.notify();

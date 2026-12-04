@@ -124,13 +124,13 @@ impl TransfersPage {
         // 3.64: detached — a later action must not cancel this write's
         // continuation and swallow its refresh.
         cx.spawn_in(window, async move |this, cx| {
-            let result = on_db(&db, move |c| {
+            let result = on_db_undoable(&db, "pair transfer", move |c| {
                 resolve_transfer_review(c, transaction_id, Some(candidate))
             })
             .await;
             let _ = this.update_in(cx, |this, _window, cx| {
                 match result {
-                    Ok(_) => this.toast("Paired transfer.", false, cx),
+                    Ok((_, _action)) => this.toast("Paired transfer.", false, cx),
                     Err(e) => this.toast(&format!("Could not pair: {e}"), true, cx),
                 }
                 cx.emit(PageEvent::Changed(Domains::TRANSFERS_TX));
@@ -155,13 +155,13 @@ impl TransfersPage {
         let db = self.db.clone();
         // 3.64: detached — see `pair_transfer`.
         cx.spawn_in(window, async move |this, cx| {
-            let result = on_db(&db, move |c| {
+            let result = on_db_undoable(&db, "mark not a transfer", move |c| {
                 resolve_transfer_review(c, transaction_id, None)
             })
             .await;
             let _ = this.update_in(cx, |this, _window, cx| {
                 match result {
-                    Ok(_) => this.toast("Marked as not a transfer.", false, cx),
+                    Ok((_, _action)) => this.toast("Marked as not a transfer.", false, cx),
                     Err(e) => this.toast(&format!("Could not update: {e}"), true, cx),
                 }
                 cx.emit(PageEvent::Changed(Domains::TRANSFERS_TX));
@@ -195,10 +195,13 @@ impl TransfersPage {
         let db = self.db.clone();
         // 3.64: detached — see `pair_transfer`.
         cx.spawn_in(window, async move |this, cx| {
-            let result = on_db(&db, move |c| unpair_transaction(c, transaction_id)).await;
+            let result = on_db_undoable(&db, "unpair transaction", move |c| {
+                unpair_transaction(c, transaction_id)
+            })
+            .await;
             let _ = this.update_in(cx, |this, _window, cx| {
                 match result {
-                    Ok(_) => this.toast("Unpaired transaction.", false, cx),
+                    Ok((_, _action)) => this.toast("Unpaired transaction.", false, cx),
                     Err(e) => this.toast(&format!("Could not unpair: {e}"), true, cx),
                 }
                 cx.emit(PageEvent::Changed(Domains::TRANSFERS_TX));
@@ -214,6 +217,7 @@ impl TransfersPage {
         cx.emit(PageEvent::Toast {
             message: message.to_string(),
             error,
+            undo: None,
         });
     }
 

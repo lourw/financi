@@ -32,13 +32,16 @@ impl CategoriesPage {
         // 3.64: detached — a later action must not cancel this write's
         // continuation and swallow its refresh.
         cx.spawn_in(window, async move |this, cx| {
-            let result = on_db(&db, move |c| create_parent(c, &name, kind)).await;
+            let result = on_db_undoable(&db, format!("add category {name}"), move |c| {
+                create_parent(c, &name, kind)
+            })
+            .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.cat_pending == Some(PendingCatWrite::AddParent) {
                     this.cat_pending = None;
                 }
                 match result {
-                    Ok(id) => {
+                    Ok((id, _action)) => {
                         // 3.64: the form still shows what was submitted —
                         // don't wipe a newer draft typed while the write ran.
                         let unchanged = this.new_parent_name.read(cx).value().trim() == submitted;
@@ -102,13 +105,16 @@ impl CategoriesPage {
         let from_form = self.detail_form == Some(DetailForm::AddSubcategory);
         // 3.64: detached — see `add_parent`.
         cx.spawn_in(window, async move |this, cx| {
-            let result = on_db(&db, move |c| create_child(c, parent_id, &name)).await;
+            let result = on_db_undoable(&db, format!("add subcategory {name}"), move |c| {
+                create_child(c, parent_id, &name)
+            })
+            .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.cat_pending == Some(PendingCatWrite::AddChild) {
                     this.cat_pending = None;
                 }
                 match result {
-                    Ok(_id) => {
+                    Ok((_id, _action)) => {
                         // 3.96: the new child never takes the selection —
                         // `select_category(id)` used to run here and moved
                         // the detail panel onto the new row, so the user
@@ -181,13 +187,16 @@ impl CategoriesPage {
         self.cat_pending = Some(PendingCatWrite::Rename);
         // 3.64: detached — see `add_parent`.
         cx.spawn_in(window, async move |this, cx| {
-            let result = on_db(&db, move |c| rename_category(c, id, &name)).await;
+            let result = on_db_undoable(&db, format!("rename category to {name}"), move |c| {
+                rename_category(c, id, &name)
+            })
+            .await;
             let _ = this.update_in(cx, |this, _window, cx| {
                 if this.cat_pending == Some(PendingCatWrite::Rename) {
                     this.cat_pending = None;
                 }
                 match result {
-                    Ok(()) => {
+                    Ok(((), _action)) => {
                         // 3.64: the rename still belongs to this row's
                         // session — leave a newer selection's UI alone.
                         if this.selected_category == Some(id) {
@@ -219,6 +228,9 @@ impl CategoriesPage {
             return;
         };
         let child_id = node.id;
+        // 022: the label names the moved node (the borrow of `self`
+        // cannot outlive this point).
+        let child_name = node.name.clone();
         let Some(ix) = self.move_target.read(cx).selected_index(cx) else {
             self.cat_error = Some("Choose the category to move it under.".into());
             cx.notify();
@@ -240,13 +252,16 @@ impl CategoriesPage {
         let from_form = self.detail_form == Some(DetailForm::Move);
         // 3.64: detached — see `add_parent`.
         cx.spawn_in(window, async move |this, cx| {
-            let result = on_db(&db, move |c| move_child(c, child_id, new_parent_id)).await;
+            let result = on_db_undoable(&db, format!("move subcategory {child_name}"), move |c| {
+                move_child(c, child_id, new_parent_id)
+            })
+            .await;
             let _ = this.update_in(cx, |this, _window, cx| {
                 if this.cat_pending == Some(PendingCatWrite::Move) {
                     this.cat_pending = None;
                 }
                 match result {
-                    Ok(()) => {
+                    Ok(((), _action)) => {
                         if from_form && this.detail_form == Some(DetailForm::Move) {
                             this.detail_form = None;
                         }
@@ -316,13 +331,16 @@ impl CategoriesPage {
         self.remove_node_optimistically(id, reassign_to);
         // 3.64: detached — see `add_parent`.
         cx.spawn_in(window, async move |this, cx| {
-            let result = on_db(&db, move |c| delete_category(c, id, reassign_to)).await;
+            let result = on_db_undoable(&db, "delete category", move |c| {
+                delete_category(c, id, reassign_to)
+            })
+            .await;
             let _ = this.update_in(cx, |this, _window, cx| {
                 if this.cat_pending == Some(PendingCatWrite::Delete) {
                     this.cat_pending = None;
                 }
                 match result {
-                    Ok(()) => {
+                    Ok(((), _action)) => {
                         // 3.64: the deleted row is gone; only drop the
                         // selection if it still points at it — and the
                         // shell's mirror with it (3.81).

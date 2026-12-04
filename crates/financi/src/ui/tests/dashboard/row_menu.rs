@@ -251,6 +251,87 @@ fn applying_the_row_offer_categorizes_the_whole_merchant(cx: &mut TestAppContext
     });
 }
 
+/// 022 T3: the whole-merchant categorize's toast carries an Undo button
+/// for the write's journal action; clicking it reverts the rows to
+/// uncategorized, drops the rule the offer created (the locked row keeps
+/// its manual category — it was never journaled), and toasts
+/// "Undid <label>".
+#[gpui::test]
+fn toast_undo_restores_categorized_group(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |c| {
+        create_account(c, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(c);
+    });
+    let (m, target, group) = import_and_top_merchant(cx, handle, &shell);
+    assert!(group.len() >= 2, "the merchant has several rows");
+    add_parent(cx, handle, &shell, "Shopping");
+    add_child(cx, handle, &shell, "Online");
+    let online = cx.update(|cx| find_child(&shell, cx, "Online").unwrap());
+
+    with_window(cx, handle, |window, cx| {
+        dash(cx, &shell).update(cx, |d, cx| {
+            d.change_row_category(target, online, window, cx)
+        });
+    });
+    wait_until(cx, "offer up", |cx| {
+        dash(cx, &shell).read(cx).rule_offer == Some((target, online))
+    });
+    with_window(cx, handle, |window, cx| {
+        dash(cx, &shell).update(cx, |d, cx| d.apply_row_rule(target, window, cx));
+    });
+    wait_until(
+        cx,
+        "the whole merchant is Online and the toast is up",
+        |cx| {
+            last_toast(&shell, cx)
+                .as_ref()
+                .is_some_and(|(t, _)| t == "Applied the category to all matching rows")
+                && {
+                    let rows = table_rows(&shell, cx);
+                    group.iter().all(|id| {
+                        rows.iter()
+                            .find(|r| r.id == *id)
+                            .and_then(|r| r.category.as_deref())
+                            == Some("Online")
+                    })
+                }
+        },
+    );
+    // The toast carries the journal id, and its button paints.
+    let action = cx.update(|cx| {
+        shell
+            .read(cx)
+            .toasts
+            .read(cx)
+            .iter()
+            .last()
+            .and_then(|(_, t, _)| t.undo)
+    });
+    let action = action.expect("the categorize toast offers Undo");
+
+    // Drive the toast ticker through the entrance: the manager runs on a
+    // virtual clock (3.85), and a click on the still-entering card hits
+    // nothing — the settled click tests here all tick first.
+    tick_toasts(cx, 10);
+    click(cx, handle, format!("toast:undo:{action}"));
+    wait_until(cx, "the undo reverted rows and rule", |cx| {
+        let rows = table_rows(&shell, cx);
+        last_toast(&shell, cx)
+            .as_ref()
+            .is_some_and(|(t, _)| t == "Undid categorize matching rows")
+            // The journaled rows fell back to Uncategorized…
+            && group.iter().filter(|id| **id != target).all(|id| {
+                rows.iter()
+                    .find(|r| r.id == *id)
+                    .is_none_or(|r| r.category.is_none())
+            })
+            // …the rule the offer created is gone, and the locked row —
+            // untouched by the write — kept its category.
+            && !shell.read(cx).rules.iter().any(|r| r.pattern == m)
+            && rows.iter().any(|r| r.id == target && r.category.as_deref() == Some("Online"))
+    });
+}
+
 #[gpui::test]
 fn hiding_and_unhiding_a_row_updates_the_table_and_sidebar_counts(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, |c| {

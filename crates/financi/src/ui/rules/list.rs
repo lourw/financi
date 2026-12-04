@@ -280,12 +280,16 @@ impl RulesPage {
         ids.sort();
         let moved = ids.clone();
         let db = self.db.clone();
+        let undo_label = format!("move {} rules", ids.len());
         // 3.64: detached — see `commit_new_rule`.
         cx.spawn_in(window, async move |this, cx| {
-            let result = on_db(&db, move |c| move_rules_with_use(c, &ids, category_id)).await;
+            let result = on_db_undoable(&db, undo_label, move |c| {
+                move_rules_with_use(c, &ids, category_id)
+            })
+            .await;
             let _ = this.update_in(cx, |this, _window, cx| {
                 match result {
-                    Ok(rule_use) => {
+                    Ok((rule_use, _action)) => {
                         // Only the moved rules leave the selection: rules
                         // checked while this move ran keep their checkbox.
                         this.selected_rules.retain(|id| !moved.contains(id));

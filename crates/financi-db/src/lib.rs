@@ -49,6 +49,8 @@ pub use transfers::{
     list_transfers, resolve_transfer_review, run_transfer_pairing, unpair_transaction,
 };
 
+pub mod undo;
+
 pub mod views;
 pub use views::{
     CategorySpend, FilterSql, MonthlySummary, MonthlySummaryRow, TxSort, TxSortColumn,
@@ -149,6 +151,12 @@ pub enum DbError {
     NoTransferReview(i64),
     #[error("transaction {candidate} is not a pairable candidate for transaction {transaction}")]
     NotTransferCandidate { transaction: i64, candidate: i64 },
+    #[error("no undo action with id {0}")]
+    UnknownUndoAction(i64),
+    #[error(
+        "cannot undo {action:?}: {newer:?} changed the same rows after it — undo the newer changes first"
+    )]
+    UndoBlocked { action: String, newer: String },
 }
 
 pub type Result<T, E = DbError> = std::result::Result<T, E>;
@@ -162,6 +170,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0004_replacements.sql"),
     include_str!("../migrations/0005_perf_indexes.sql"),
     include_str!("../migrations/0006_replacement_fx.sql"),
+    include_str!("../migrations/0007_undo.sql"),
 ];
 
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
@@ -189,6 +198,10 @@ pub fn open(path: &Path) -> Result<Connection> {
     // schema and run before anything else touches the data (3.66).
     repair::repair_misclassified_card_payments(&mut conn)?;
     repair::repair_row_hashes_from_bytes(&mut conn)?;
+    // Undo journal (022): the TEMP triggers watch this writer connection;
+    // the journal itself is per-session and always starts empty.
+    undo::install(&conn)?;
+    undo::clear_undo(&conn)?;
     optimize(&conn)?;
     Ok(conn)
 }
@@ -198,6 +211,7 @@ pub fn open_in_memory() -> Result<Connection> {
     let mut conn = Connection::open_in_memory()?;
     configure(&conn)?;
     migrate(&mut conn)?;
+    undo::install(&conn)?;
     optimize(&conn)?;
     Ok(conn)
 }

@@ -129,10 +129,25 @@ impl Page {
 // Linux-visible twin of the one item here.
 actions!(financi_view, [ResetDashboardLayout]);
 
+// 022 T3: the *Edit* menu's action — undo the most recent journaled data
+// change. Routed like the file actions, and bound to ⌘Z / Ctrl+Z below;
+// a text input keeps its own undo (gpui-base binds those keys in its
+// `Input` context, which is more specific than these global bindings).
+actions!(financi_edit, [UndoDataChange]);
+
 /// The application's native menus (3.7). macOS shows this as the menu bar
 /// (its first menu is the app menu); Linux has no native menu bar, which is
 /// why every item here also lives on the Imports page header.
-fn app_menus() -> Vec<Menu> {
+///
+/// 022 T4: `undo` is the label of the most recent journaled action — the
+/// Edit menu names it (*Undo <label>*); `None` (empty journal) is the
+/// plain "Undo", disabled. `Shell::set_undo_menu` rebuilds the bar
+/// whenever the journal head changes.
+fn app_menus(undo: Option<&str>) -> Vec<Menu> {
+    let undo_item = match undo {
+        Some(label) => MenuItem::action(format!("Undo {label}"), UndoDataChange),
+        None => MenuItem::action("Undo", UndoDataChange).disabled(true),
+    };
     vec![
         Menu::new("File").items(vec![
             MenuItem::action("Import CSV…", ImportCsv),
@@ -143,6 +158,10 @@ fn app_menus() -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::action("Quit", QuitApp),
         ]),
+        // 022 T3: the Edit menu's Undo — the last journaled data change.
+        // (macOS only: Linux has no native menu bar, and the toast's Undo
+        // button and the shortcut are the visible paths there.)
+        Menu::new("Edit").items(vec![undo_item]),
         // 3.101: the View menu's one item so far; the dashboard's layout
         // reset. Its twin is the icon button on the dashboard's filter
         // row, which is also the Linux path (no native menu bar here).
@@ -202,10 +221,17 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-o", ImportCsv, None),
         KeyBinding::new("cmd-e", ExportData, None),
         KeyBinding::new("cmd-q", QuitApp, None),
+        // 022 T3: undo the last data change. A focused text input binds
+        // these keys itself (its `Input` context is more specific), so
+        // ⌘Z/Ctrl+Z still edits text while it is focused.
+        KeyBinding::new("cmd-z", UndoDataChange, None),
+        KeyBinding::new("ctrl-z", UndoDataChange, None),
     ]);
     // The native menu bar (macOS; a no-op store elsewhere). Key
-    // equivalents are read from the keymap, so bind first.
-    cx.set_menus(app_menus());
+    // equivalents are read from the keymap, so bind first. 022 T4: with
+    // the *Undo* item disabled — the journal is cleared at startup
+    // (`financi_db::open`), so there is never anything to undo yet.
+    cx.set_menus(app_menus(None));
     // The file actions are handled globally, not on the root element:
     // the native menu dispatches them without a focused element, and
     // `App::is_action_available` — what macOS uses to enable menu
@@ -229,6 +255,12 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &ResetDashboardLayout, cx| {
         route_to_shell(cx, |this, window, cx| {
             this.reset_dashboard_layout(window, cx);
+        });
+    });
+    // 022 T3: *Edit ▸ Undo* / ⌘Z / Ctrl+Z — the last journaled change.
+    cx.on_action(|_: &UndoDataChange, cx| {
+        route_to_shell(cx, |this, window, cx| {
+            this.undo_journal_action(None, window, cx);
         });
     });
     cx.set_global(UiInitialized);
@@ -333,10 +365,10 @@ pub fn open_error_window(message: impl Into<SharedString>, cx: &mut App) {
 }
 
 pub struct Shell {
-    /// Test hook: the tests read the worker's `query_log` and block it
-    /// through this handle. Production code never reads it — every page
-    /// and the `Catalog` hold their own clones of the worker (3.78–3.83).
-    #[cfg(test)]
+    /// 022 T3: the worker, held for the shell's own writes — the undo
+    /// action and the toast's Undo button (before that a `#[cfg(test)]`
+    /// hook only: the pages and the `Catalog` each hold their own clones
+    /// of the worker (3.78–3.83)).
     db: DbWorker,
     db_path: PathBuf,
     csv_root: PathBuf,
@@ -376,6 +408,11 @@ pub struct Shell {
     // toast tick repaints the layer, never the page, and the ticker stops
     // while nothing animates.
     toasts: Entity<ToastLayer>,
+    /// 022 T4: the most recent journaled action — `(id, label)` — what
+    /// *Edit ▸ Undo <label>* names and the shortcut's target. `None` (an
+    /// empty journal) is the plain, disabled "Undo". Kept in sync by
+    /// [`Shell::set_undo_menu`], which rebuilds the menu bar.
+    undo_menu: Option<(i64, SharedString)>,
     /// 3.75: idle markers for the tests. `refresh_started` counts every
     /// reload dispatched — the full `refresh` and the partial `changed`
     /// calls alike (3.78); `refresh_applied` holds the generation of the
@@ -622,7 +659,6 @@ impl Shell {
         // Rules page's state, so a page notify repaints the shell.
         let rules_paint = cx.observe(&rules_page, |_, _, cx| cx.notify());
         let mut shell = Self {
-            #[cfg(test)]
             db,
             db_path,
             csv_root,
@@ -636,7 +672,8 @@ impl Shell {
             rules: Vec::new(),
             child_choices: Vec::new(),
             card_payment_category: None,
-            toasts: cx.new(|_| ToastLayer::new()),
+            toasts: cx.new(|_| ToastLayer::new(shell_handle.clone())),
+            undo_menu: None,
             refresh_started: refresh_started.clone(),
             category_selection_settled: 0,
             refresh_applied: refresh_applied.clone(),
@@ -865,15 +902,31 @@ impl Shell {
     /// own entity and is run here.
     fn on_page_event(&mut self, event: &PageEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            PageEvent::Toast { message, error } => {
+            PageEvent::Toast {
+                message,
+                error,
+                undo,
+            } => {
                 if *error {
                     self.notify_err(message.clone(), cx);
+                } else if let Some((action_id, label)) = undo {
+                    // 022 T3: an undoable write's toast gets the button.
+                    self.notify_undoable(message.clone(), *action_id, cx);
+                    // 022 T4: and *Edit ▸ Undo* names the write.
+                    self.set_undo_menu(Some((*action_id, label.clone())), cx);
                 } else {
                     self.notify_ok(message.clone(), cx);
                 }
             }
-            PageEvent::Changed(domains) => self.changed(*domains, window, cx),
+            PageEvent::Changed(domains) => {
+                // 022 T4: a write landed — one it may have journaled
+                // without a toast (rule and category writes, transfers),
+                // so re-read the journal head for the Edit menu.
+                self.refresh_undo_menu(cx);
+                self.changed(*domains, window, cx)
+            }
             PageEvent::ChangedWithRuleUse(domains, rule_use) => {
+                self.refresh_undo_menu(cx);
                 self.changed_with_rule_use(*domains, Some(rule_use.clone()), window, cx)
             }
             PageEvent::Categorized(rule_use) => {

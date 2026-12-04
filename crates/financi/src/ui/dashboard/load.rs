@@ -429,13 +429,23 @@ impl DashboardState {
         cx.emit(PageEvent::Toast {
             message: message.into(),
             error: true,
+            undo: None,
         });
     }
 
-    pub(super) fn notify_ok(&self, message: impl Into<String>, cx: &mut Context<Self>) {
+    /// 022 T3: success toast with the undo-journal action of the write it
+    /// reports — id and label (022 T4) — the shell gives it an Undo
+    /// button and feeds the pair to *Edit ▸ Undo <label>*.
+    pub(super) fn notify_ok_undoable(
+        &self,
+        message: impl Into<String>,
+        undo: Option<(i64, SharedString)>,
+        cx: &mut Context<Self>,
+    ) {
         cx.emit(PageEvent::Toast {
             message: message.into(),
             error: false,
+            undo,
         });
     }
 

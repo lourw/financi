@@ -511,8 +511,11 @@ impl QueuePage {
         };
         // 3.64: detached — a later action must not cancel this write's
         // continuation and swallow its refresh.
+        // 022 T4: the journal label rides back with the action id — the
+        // shell names the write in *Edit ▸ Undo <label>*.
+        let journal_label = format!("categorize {merchant}");
         cx.spawn_in(window, async move |this, cx| {
-            let result = on_db(&db, move |c| {
+            let result = on_db_undoable(&db, journal_label.clone(), move |c| {
                 categorize_group_with_use(
                     c,
                     &merchant_for_db,
@@ -524,10 +527,12 @@ impl QueuePage {
             .await;
             let _ = this.update_in(cx, |this, _window, cx| {
                 match result {
-                    Ok((_rule_id, rule_use)) => {
+                    Ok(((_rule_id, rule_use), action)) => {
+                        // 022 T3: the toast carries the write's journal id.
                         cx.emit(PageEvent::Toast {
                             message: toast,
                             error: false,
+                            undo: Some((action, journal_label.into())),
                         });
                         this.error = None;
                         // 017 AC2/AC4: the counts came off the write, so
@@ -553,6 +558,7 @@ impl QueuePage {
                         cx.emit(PageEvent::Toast {
                             message: e,
                             error: true,
+                            undo: None,
                         });
                         // Nothing was written, so there are no counts to
                         // carry: the plain reload as before.

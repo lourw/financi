@@ -10,9 +10,34 @@ use super::*;
 fn the_file_menu_offers_all_five_actions(cx: &mut TestAppContext) {
     open_shell(cx, |_| {});
     let menus = cx.update(|cx| cx.get_menus()).expect("menus set");
-    assert_eq!(menus.len(), 2, "File and View top-level menus");
-    assert_eq!(menus[1].name.as_ref(), "View");
-    let view_items: Vec<String> = menus[1]
+    assert_eq!(menus.len(), 3, "File, Edit and View top-level menus");
+    // 022 T3: the Edit menu's one item — the last journaled data change.
+    // 022 T4: on a fresh shell the journal is empty, so it is the plain
+    // "Undo" and greyed out.
+    assert_eq!(menus[1].name.as_ref(), "Edit");
+    let edit_items: Vec<String> = menus[1]
+        .items
+        .iter()
+        .map(|item| match item {
+            OwnedMenuItem::Action {
+                name,
+                action,
+                disabled,
+                ..
+            } => format!(
+                "{name} [{}]{}",
+                action.name(),
+                if *disabled { " (disabled)" } else { "" }
+            ),
+            _ => "?".into(),
+        })
+        .collect();
+    assert_eq!(
+        edit_items,
+        ["Undo [financi_edit::UndoDataChange] (disabled)"]
+    );
+    assert_eq!(menus[2].name.as_ref(), "View");
+    let view_items: Vec<String> = menus[2]
         .items
         .iter()
         .map(|item| match item {

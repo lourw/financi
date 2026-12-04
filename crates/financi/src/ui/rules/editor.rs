@@ -142,6 +142,7 @@ impl RulesPage {
         cx.emit(PageEvent::Toast {
             message: message.to_string(),
             error,
+            undo: None,
         });
     }
 
@@ -235,7 +236,7 @@ impl RulesPage {
         cx.spawn_in(window, async move |this, cx| {
             // 3.55: the write returns the use counts its re-apply counted,
             // and the event carries them so the reload skips rule_use_stats.
-            let result = on_db(&db, move |c| {
+            let result = on_db_undoable(&db, format!("add rule {pattern}"), move |c| {
                 add_rule_with_use(c, &pattern, is_regex, category_id)
             })
             .await;
@@ -247,7 +248,7 @@ impl RulesPage {
                     this.pending_rule_action = None;
                 }
                 match result {
-                    Ok((new_id, rule_use)) => {
+                    Ok(((new_id, rule_use), _action)) => {
                         // 3.47: the provisional row carries its real id.
                         if let Some(rule) = this.rules.iter_mut().find(|r| r.id == temp_id) {
                             rule.id = new_id;
@@ -403,7 +404,7 @@ impl RulesPage {
         }
         // 3.64: detached — see `commit_new_rule`.
         cx.spawn_in(window, async move |this, cx| {
-            let result = on_db(&db, move |c| {
+            let result = on_db_undoable(&db, format!("edit rule {pattern}"), move |c| {
                 update_rule_with_use(c, id, &pattern, is_regex, category_id)
             })
             .await;
@@ -412,7 +413,7 @@ impl RulesPage {
                     this.pending_rule_action = None;
                 }
                 match result {
-                    Ok(rule_use) => {
+                    Ok((rule_use, _action)) => {
                         // The editor may have moved to another rule (or
                         // closed) while this save ran: only the editor on
                         // *this* rule gets its result.
@@ -473,15 +474,21 @@ impl RulesPage {
             if removed.is_some() {
                 self.rules_gen += 1;
             }
+            // 022: the toast label names the rule the row carried.
+            let undo_label = removed.as_ref().map_or_else(
+                || "delete rule".to_string(),
+                |(_, rule)| format!("delete rule {}", rule.pattern),
+            );
             // 3.64: detached — see `commit_new_rule`.
             cx.spawn_in(window, async move |this, cx| {
-                let result = on_db(&db, move |c| delete_rule_with_use(c, id)).await;
+                let result =
+                    on_db_undoable(&db, undo_label, move |c| delete_rule_with_use(c, id)).await;
                 let _ = this.update_in(cx, |this, _window, cx| {
                     if this.pending_rule_action == Some(PendingRuleAction::Delete(id)) {
                         this.pending_rule_action = None;
                     }
                     match result {
-                        Ok(rule_use) => {
+                        Ok((rule_use, _action)) => {
                             if this.armed_delete_rule == Some(id) {
                                 this.armed_delete_rule = None;
                             }

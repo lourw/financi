@@ -417,10 +417,13 @@ impl DashboardState {
         // 3.64: detached — a later action must not cancel the write's
         // continuation and swallow its refresh.
         cx.spawn(async move |this, cx| {
-            let result = on_db(&db, move |c| set_category(c, transaction_id, category_id)).await;
+            let result = on_db_undoable(&db, "categorize transaction", move |c| {
+                set_category(c, transaction_id, category_id)
+            })
+            .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(()) => {
+                    Ok(((), _action)) => {
                         // The row itself starts offering the rule (2.6); no
                         // separate feedback. Don't open the offer over a
                         // newer choice made on this row while the write was
@@ -499,7 +502,16 @@ impl DashboardState {
         let db = self.db.clone();
         // 3.64: detached — see `change_row_category`.
         cx.spawn(async move |this, cx| {
-            let result = on_db(&db, move |c| set_hidden(c, transaction_id, hidden)).await;
+            let result = on_db_undoable(
+                &db,
+                if hidden {
+                    "hide transaction"
+                } else {
+                    "unhide transaction"
+                },
+                move |c| set_hidden(c, transaction_id, hidden),
+            )
+            .await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(e) = result {
                     restore_row(cx, &this.table, &undo);
@@ -531,14 +543,20 @@ impl DashboardState {
         let db = self.db.clone();
         // 3.64: detached — see `change_row_category`.
         cx.spawn(async move |this, cx| {
-            let result = on_db(&db, move |c| {
+            let result = on_db_undoable(&db, "categorize matching rows", move |c| {
                 apply_rule_from_merchant(c, transaction_id, category_id)
             })
             .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(_) => {
-                        this.notify_ok("Applied the category to all matching rows", cx);
+                    Ok((_, action)) => {
+                        // 022 T3: the toast carries the write's journal id;
+                        // 022 T4: and its label, for the Edit menu.
+                        this.notify_ok_undoable(
+                            "Applied the category to all matching rows",
+                            Some((action, "categorize matching rows".into())),
+                            cx,
+                        );
                     }
                     Err(e) => this.notify_err(e, cx),
                 }

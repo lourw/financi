@@ -34,7 +34,7 @@
 //! sidebar's Transfers pill) or calls [`PageEntity::apply_if_dirty`]
 //! first (a global action like *Undo last import*).
 
-use gpui_kit::{Context, Entity, Subscription, actions};
+use gpui_kit::{Context, Entity, SharedString, Subscription, actions};
 
 use crate::ui::catalog::{Catalog, DataChanged, Domains};
 
@@ -46,8 +46,15 @@ actions!(financi_page, [Cancel]);
 /// What a page asks `Shell` for. Emitted on the page's own entity; pages
 /// never call `Shell` directly.
 pub enum PageEvent {
-    /// Show a toast (the same text a notify helper would print).
-    Toast { message: String, error: bool },
+    /// Show a toast (the same text a notify helper would print). 022 T3:
+    /// `undo` carries the undo-journal action of the write this toast
+    /// reports — its id and label; the toast shows an Undo button for it,
+    /// and 022 T4 feeds the pair to *Edit ▸ Undo <label>*.
+    Toast {
+        message: String,
+        error: bool,
+        undo: Option<(i64, SharedString)>,
+    },
     /// A write landed: refresh the shared state the domains feed and keep
     /// the shown page (what `Shell::changed` does).
     Changed(Domains),
