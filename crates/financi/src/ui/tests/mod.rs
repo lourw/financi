@@ -64,6 +64,27 @@ fn demo(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// The pinned "today" every shell-creating helper installs (017 T4).
+///
+/// The suite's dates all sit in 2026-09-01..11-08: the demo fixtures run
+/// Sep 1 .. Nov 6 (`amex-sep-nov.csv`, `simplii-chequing.csv`) and the
+/// hand-written seeds land 2026-11-01..08. Pinning mid-November puts the
+/// default filter (`DateRange::default()` = Last3Months → Sep 1 .. Nov 30)
+/// over every one of them whatever day the suite runs — which is what the
+/// 37 rot failures were when the real clock rolled into December. The
+/// pin must stay at or after the last seeded day (Nov 8) so "year to
+/// date" and any `..= today` custom range still cover the seeds.
+#[cfg(debug_assertions)]
+pub(super) const PINNED_TODAY: NaiveDate = NaiveDate::from_ymd_opt(2026, 11, 15).unwrap();
+
+/// Pin the dashboard's filter clock to [`PINNED_TODAY`]. Called first
+/// thing by every shell-creating helper, before any seed closure runs, so
+/// seeded dates and preset filters agree (idempotent; debug-only).
+fn pin_clock() {
+    #[cfg(debug_assertions)]
+    crate::ui::dashboard::pin_today(PINNED_TODAY);
+}
+
 /// Open the shell over a fresh in-memory database prepared by `setup`.
 fn open_shell(
     cx: &mut TestAppContext,
@@ -74,6 +95,7 @@ fn open_shell(
     // in memory. 3.75: one directory per test — the tests of one binary
     // share a process and run in parallel threads, and a shared path let
     // them write the same master CSVs behind each other's back.
+    pin_clock();
     open_shell_at(cx, setup, temp_db_path())
 }
 
@@ -103,6 +125,7 @@ fn open_shell_at(
     setup: impl FnOnce(&financi_db::rusqlite::Connection),
     db_path: PathBuf,
 ) -> (AnyWindowHandle, Entity<Shell>) {
+    pin_clock();
     let conn = open_in_memory().unwrap();
     setup(&conn);
     open_shell_with_conn(cx, conn, db_path)
@@ -116,6 +139,7 @@ fn open_shell_on_file(
     cx: &mut TestAppContext,
     setup: impl FnOnce(&financi_db::rusqlite::Connection),
 ) -> (AnyWindowHandle, Entity<Shell>) {
+    pin_clock();
     let db_path = temp_db_path();
     let conn = financi_db::open(&db_path).unwrap();
     setup(&conn);
@@ -129,6 +153,7 @@ fn open_shell_with_conn(
     conn: financi_db::rusqlite::Connection,
     db_path: PathBuf,
 ) -> (AnyWindowHandle, Entity<Shell>) {
+    pin_clock();
     // The DB worker answers from its own OS thread.
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);

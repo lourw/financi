@@ -1,9 +1,10 @@
 //! Storage for category rules (table `category_rules`): CRUD plus
 //! validation-on-save. The matching semantics live in
 //! [`financi_core::rules`]; a rule targets a child category, enforced here
-//! with [`ensure_assignable`]. Every create, edit and delete re-runs all
-//! rules over the unlocked transactions ([`reapply_rules`]) in the same SQL
-//! transaction as the rule change.
+//! with [`ensure_assignable`]. Edits and deletes re-run all rules over the
+//! unlocked transactions ([`reapply_rules`]) in the same SQL transaction
+//! as the rule change; a create re-evaluates only the rows the new pattern
+//! matches ([`apply_new_rule`], 017).
 
 use std::collections::{HashMap, HashSet};
 
@@ -70,18 +71,12 @@ pub fn list_rules(conn: &Connection) -> Result<Vec<Rule>> {
 
 /// Create a rule targeting the child category `category_id`. Returns its
 /// id. Rejects empty patterns, invalid regex patterns and parent targets.
+///
+/// 017 (AC1): adding a rule re-evaluates only the rows the new pattern
+/// matches ([`apply_new_rule`]) instead of re-running every rule over
+/// every row — a row the new rule cannot match keeps its old winner, so
+/// the stored categories end up exactly as a full [`reapply_rules`].
 pub fn add_rule(conn: &Connection, pattern: &str, is_regex: bool, category_id: i64) -> Result<i64> {
-    add_rule_with_use(conn, pattern, is_regex, category_id).map(|(id, _)| id)
-}
-
-/// [`add_rule`] plus the fresh [`reapply_rules_with_use`] counts, so the
-/// Rules view refreshes without a separate `rule_use_stats` pass (3.55).
-pub fn add_rule_with_use(
-    conn: &Connection,
-    pattern: &str,
-    is_regex: bool,
-    category_id: i64,
-) -> Result<(i64, HashMap<i64, RuleUse>)> {
     let tx = conn.unchecked_transaction()?;
     let pattern = validate_rule(&tx, pattern, is_regex, category_id)?;
     tx.execute(
@@ -89,8 +84,25 @@ pub fn add_rule_with_use(
         (pattern, is_regex, category_id),
     )?;
     let id = tx.last_insert_rowid();
-    let rule_use = reapply_rules_with_use(&tx)?;
+    apply_new_rule(&tx, id)?;
     tx.commit()?;
+    Ok(id)
+}
+
+/// [`add_rule`] plus fresh use counts, so the Rules view refreshes without
+/// a separate `rule_use_stats` pass (3.55). The counts are still a full
+/// [`rule_use_stats`] aggregate over the just-added rule's result (017:
+/// deriving them incrementally from the re-evaluated rows only is a
+/// follow-up) — but the rule write itself no longer drags a second full
+/// row pass and its `UPDATE`s along.
+pub fn add_rule_with_use(
+    conn: &Connection,
+    pattern: &str,
+    is_regex: bool,
+    category_id: i64,
+) -> Result<(i64, HashMap<i64, RuleUse>)> {
+    let id = add_rule(conn, pattern, is_regex, category_id)?;
+    let rule_use = rule_use_stats(conn)?;
     Ok((id, rule_use))
 }
 
@@ -239,6 +251,64 @@ pub fn reapply_rules_with_use(conn: &Connection) -> Result<HashMap<i64, RuleUse>
 pub struct RuleUse {
     pub count: usize,
     pub total_cents: i64,
+}
+
+/// Re-evaluate only the rows a *newly added* rule can change: the unlocked
+/// rows whose description matches its pattern (017). A new rule can alter
+/// the winner only on rows it matches — every other row is decided by the
+/// same rules as before — so recomputing exactly those rows and writing the
+/// ones that changed stores what a full [`reapply_rules`] would, for a
+/// fraction of the work. Returns the number of rows re-evaluated (the
+/// pattern matches); the tests use it as the scope counter AC3 asks for.
+///
+/// Substring rules pre-filter in SQL (`instr(lower(..), lower(..))`).
+/// SQLite's `lower` is ASCII-only while rule matching lowercases per
+/// Unicode, so the query also admits every row holding a non-ASCII byte
+/// (`length(t) <> length(CAST(t AS BLOB))`) and each candidate is checked
+/// against the compiled pattern before its winner is recomputed — the
+/// pre-filter is a superset, never a miss. A regex rule has no SQL
+/// pre-filter: the unlocked rows are scanned against the *one* compiled
+/// regex instead of the whole rule set.
+fn apply_new_rule(tx: &Connection, rule_id: i64) -> Result<usize> {
+    let rule = fetch_rule(tx, rule_id)?;
+    let rules = CompiledRules::new(&list_rules(tx)?);
+    let pattern = CompiledPattern::new(&rule.pattern, rule.is_regex);
+    let sql = if rule.is_regex {
+        "SELECT id, description_raw, category_id FROM transactions
+          WHERE category_locked = 0"
+    } else {
+        "SELECT id, description_raw, category_id FROM transactions
+          WHERE category_locked = 0
+            AND (instr(lower(description_raw), lower(?1)) > 0
+                 OR length(description_raw) <> length(CAST(description_raw AS BLOB)))"
+    };
+    let pattern_arg: [&dyn rusqlite::ToSql; 1] = [&rule.pattern];
+    let args: &[&dyn rusqlite::ToSql] = if rule.is_regex { &[] } else { &pattern_arg };
+    let mut candidates: Vec<(i64, String, Option<i64>)> = Vec::new();
+    {
+        let mut stmt = tx.prepare(sql)?;
+        let rows = stmt.query_map(args, |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, description, current) = row?;
+            if pattern.is_match(&description) {
+                candidates.push((id, description, current));
+            }
+        }
+    }
+    let mut update = tx.prepare("UPDATE transactions SET category_id = ?1 WHERE id = ?2")?;
+    for (id, description, current) in &candidates {
+        let category_id = rules.winner_ids(description).map(|(_, category)| category);
+        if category_id != *current {
+            update.execute(params![category_id, id])?;
+        }
+    }
+    Ok(candidates.len())
 }
 
 /// How each rule is currently used (the Rules page "Uses" column, 3.28,
@@ -1574,5 +1644,137 @@ mod tests {
             DbError::UnknownRule(999)
         ));
         assert_eq!(fetch_rule(&conn, r1).unwrap(), before);
+    }
+
+    /// 017 AC3: adding a rule re-evaluates *only* the unlocked rows the new
+    /// pattern matches — the apply's scope counter counts exactly them.
+    /// Locked rows never enter it, and non-ASCII rows the SQL pre-filter
+    /// admits through its Unicode fallback but that don't actually match
+    /// stay out too.
+    #[test]
+    fn apply_new_rule_touches_only_matching_rows() {
+        let conn = open_in_memory().unwrap();
+        let cat = child_category(&conn);
+        let matching = [
+            add_transaction(&conn, "BEANERY COFFEE", false, None),
+            add_transaction(&conn, "morning BEANERY run", false, None),
+            add_transaction(&conn, "CAFÉ BEANERY", false, None),
+        ];
+        let untouched = [
+            add_transaction(&conn, "TRANSIT PASS", false, None),
+            // Non-ASCII: admitted by the pre-filter's fallback for
+            // non-ASCII rows, but not a match, so not re-evaluated.
+            add_transaction(&conn, "CAFÉ", false, None),
+        ];
+        let locked = add_transaction(&conn, "BEANERY LOCKED", true, None);
+
+        conn.execute(
+            "INSERT INTO category_rules (pattern, is_regex, category_id) VALUES ('BEANERY', 0, ?1)",
+            [cat],
+        )
+        .unwrap();
+        let rule = conn.last_insert_rowid();
+
+        assert_eq!(
+            apply_new_rule(&conn, rule).unwrap(),
+            matching.len(),
+            "the three matching rows are re-evaluated and nothing else"
+        );
+        for id in matching {
+            assert_eq!(category_of(&conn, id), Some(cat), "row {id} categorized");
+        }
+        for id in untouched {
+            assert_eq!(category_of(&conn, id), None, "row {id} untouched");
+        }
+        assert_eq!(
+            category_of(&conn, locked),
+            None,
+            "locked rows never enter the apply"
+        );
+    }
+
+    /// 017 AC1: adding a rule stores exactly the categories a full
+    /// `reapply_rules` would. Property-style over the seeded demo data plus
+    /// tricky rows (locked, hidden, non-ASCII): after each incremental add,
+    /// a full re-apply must change nothing — the full re-apply is
+    /// idempotent, so equality means the narrow apply reached every row
+    /// the wide one would have (missing a row or mis-writing one would
+    /// both show up as a difference).
+    #[test]
+    #[cfg(feature = "dev-seed")]
+    fn incremental_apply_matches_full_reapply() {
+        let mut conn = open_in_memory().unwrap();
+        crate::seed::seed(
+            &mut conn,
+            chrono::NaiveDate::from_ymd_opt(2026, 11, 7).unwrap(),
+            3,
+        )
+        .unwrap();
+        let targets: Vec<i64> = conn
+            .prepare(
+                "SELECT id FROM categories
+                  WHERE parent_id IS NOT NULL AND is_system = 0
+                  ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<Vec<i64>, _>>()
+            .unwrap();
+        assert!(targets.len() > 4, "the seed has plenty of child categories");
+
+        // Tricky rows: locked (neither path may touch it), hidden (both
+        // categorize it) and a non-ASCII description SQLite's ASCII-only
+        // `lower` cannot see through the pre-filter.
+        let locked = add_transaction(&conn, "BEANERY COFFEE LOCKED", true, None);
+        let hidden = add_transaction(&conn, "BEANERY COFFEE HIDDEN", false, None);
+        set_hidden(&conn, hidden, true).unwrap();
+        let accented = add_transaction(&conn, "CAFÉ BAR", false, None);
+
+        let all = |conn: &Connection| -> Vec<(i64, Option<i64>)> {
+            conn.prepare("SELECT id, category_id FROM transactions ORDER BY id")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+
+        let cases = [
+            ("BEANERY COFFEE", false), // substring beating the seeded rules
+            ("beanery coffee", false), // case-insensitive, ties the rule above
+            ("café", false),           // matches only the accented row
+            (r"COFFEE|HYDRO", true),   // regex the seeded substring rules win
+            (r"^\w+ #\d+", true),      // regex over the padded descriptors
+            ("ZZZNOMATCH", false),     // matches nothing
+            (r"\d+XYZ", true),         // regex matching nothing
+        ];
+        let mut changed_any = false;
+        for (n, (pattern, is_regex)) in cases.into_iter().enumerate() {
+            let target = targets[n % targets.len()];
+            let before = all(&conn);
+            add_rule(&conn, pattern, is_regex, target).unwrap();
+            let after_add = all(&conn);
+            changed_any |= after_add != before;
+            reapply_rules(&conn).unwrap();
+            assert_eq!(
+                all(&conn),
+                after_add,
+                "pattern {pattern:?} (regex {is_regex}): the incremental apply \
+                 disagrees with a full re-apply"
+            );
+            assert_eq!(
+                category_of(&conn, locked),
+                None,
+                "pattern {pattern:?}: locked rows are left alone"
+            );
+        }
+        assert!(changed_any, "the cases must actually recategorize rows");
+        assert_eq!(
+            category_of(&conn, accented),
+            Some(targets[2]),
+            "the café rule categorized the accented row the ASCII pre-filter \
+             alone would have missed"
+        );
     }
 }

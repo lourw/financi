@@ -28,8 +28,8 @@ use financi_db::rules::{preview_pattern_matches, reapply_rules, rule_use_stats};
 use financi_db::rusqlite::Connection;
 use financi_db::seed::{self, LARGE};
 use financi_db::{
-    categories, import, list_accounts, list_rules, list_transfer_reviews, sidebar_counts,
-    uncategorized_by_merchant,
+    categories, categorize_group, import, list_accounts, list_rules, list_transfer_reviews,
+    sidebar_counts, uncategorized_by_merchant,
 };
 
 /// A fresh large-seed database (categorized, the steady state a rule edit
@@ -164,6 +164,48 @@ fn perf_refresh(budget: Duration, runs: usize) {
     println!("  {shape}");
 }
 
+/// Prep for one categorize pass: uncategorize one brand's rows — a
+/// merchant with no rule yet, exactly what the queue offers — and return
+/// its group's `(merchant, brand)` so the pass runs the real
+/// `categorize_group` action with the merchant-name substring pattern the
+/// queue defaults to. Passes consume one prepared group each, so prepare
+/// as many brands as there are passes (warm-up included).
+fn fresh_group(conn: &Connection, brand: &str) -> (String, String) {
+    conn.execute(
+        "UPDATE transactions SET category_id = NULL WHERE description_raw LIKE ?1",
+        [format!("{brand} %")],
+    )
+    .unwrap();
+    let merchant = uncategorized_by_merchant(conn)
+        .unwrap()
+        .into_iter()
+        .find(|g| g.merchant.contains(brand))
+        .unwrap_or_else(|| panic!("{brand} has no uncategorized queue group"))
+        .merchant;
+    (merchant, brand.to_string())
+}
+
+/// 017: categorizing a queue group creates a rule and re-evaluates only
+/// the rows that pattern matches, so it stays interactive at scale.
+fn perf_categorize(conn: &Connection, brands: &[&str], budget: Duration, runs: usize) {
+    assert_eq!(brands.len(), runs + 1, "one fresh group per pass");
+    let target: i64 = conn
+        .query_row(
+            "SELECT id FROM categories WHERE parent_id IS NOT NULL AND is_system = 0 LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let groups: Vec<(String, String)> = brands.iter().map(|b| fresh_group(conn, b)).collect();
+    let mut next = 0usize;
+    let ts = timed(runs, || {
+        let (merchant, pattern) = &groups[next];
+        next += 1;
+        categorize_group(conn, merchant, Some(pattern), false, target).unwrap();
+    });
+    report("perf_categorize_group", &ts, budget);
+}
+
 #[test]
 #[ignore = "3.55 perf test: run with --release -- --ignored perf_"]
 fn perf_reapply_rules() {
@@ -186,6 +228,29 @@ fn perf_preview_pattern_matches() {
 #[ignore = "3.55 perf test: run with --release -- --ignored perf_"]
 fn perf_refresh_query_set() {
     perf_refresh(Duration::from_millis(250), 5);
+}
+
+/// 017 AC3: adding a rule from the queue (`categorize_group`) re-evaluates
+/// only the rows the new pattern matches — 100 000 rows and 1 000 rules
+/// must stay under 50 ms in release.
+#[test]
+#[ignore = "017 perf test: run with --release -- --ignored perf_"]
+fn perf_categorize_group_at_scale() {
+    let conn = large_db();
+    assert_large_shape(&conn);
+    perf_categorize(
+        &conn,
+        &[
+            "BLENDWELL",
+            "CRESTWELL",
+            "NOVAWELL",
+            "PINEWELL",
+            "RIVERWELL",
+            "SUNWELL",
+        ],
+        Duration::from_millis(50),
+        5,
+    );
 }
 
 /// The CI regression net: the same four DB budgets at ×10 (debug builds
@@ -230,6 +295,13 @@ fn debug_budgets() {
         |conn| {
             refresh_query_set(conn);
         },
+    );
+    // 017: the queue's categorize action, at ×10 the release budget.
+    perf_categorize(
+        &conn,
+        &["BLENDWELL", "CRESTWELL", "NOVAWELL", "PINEWELL"],
+        Duration::from_millis(500),
+        3,
     );
 }
 

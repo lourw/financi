@@ -7,7 +7,7 @@ use super::*;
 
 /// Pick `child` in the merchant row's picker (the same get-or-create the
 /// row's render makes) and notify the page, as the `Confirm` event would.
-fn queue_pick(
+pub(super) fn queue_pick(
     cx: &mut TestAppContext,
     handle: AnyWindowHandle,
     shell: &Entity<Shell>,
@@ -34,7 +34,7 @@ fn queue_pick(
 }
 
 /// Drive the same `categorize_merchant` call the row's button makes.
-fn queue_categorize(
+pub(super) fn queue_categorize(
     cx: &mut TestAppContext,
     handle: AnyWindowHandle,
     shell: &Entity<Shell>,
@@ -82,19 +82,29 @@ fn categorizing_a_queue_group_locks_in_a_rule(cx: &mut TestAppContext) {
 
     queue_pick(cx, handle, &shell, &merchant, child);
     queue_categorize(cx, handle, &shell, merchant.clone());
-    let gone = merchant.clone();
-    let shell_for_gone = shell.clone();
     // 3.84: the group leaves the list in the click's frame, so "gone" no
-    // longer means "written" — wait for the write's report too.
-    wait_until(cx, "queue group gone and counted", move |cx| {
-        shell_for_gone.read(cx).cat_counts.contains_key(&child)
-            && shell_for_gone
-                .read(cx)
-                .queue_view
+    // longer means "written" — wait for the write's report: the carried
+    // counts land in the snapshot in the same step that defers the other
+    // sections (017 AC4), so the Rules visit below catches up for real.
+    let shell_written = shell.clone();
+    let gone = merchant.clone();
+    wait_until(cx, "queue write landed", move |cx| {
+        let s = shell_written.read(cx);
+        !s.catalog.read(cx).snap.uses.is_empty()
+            && s.queue_view
                 .read(cx)
                 .groups
                 .iter()
                 .all(|g| g.merchant != gone)
+    });
+    // 017 AC4: the category counts and the rule wait for a page to be
+    // shown — visiting the Rules page runs the categorize's catch-up.
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Rules, cx)));
+    let pattern = merchant.clone();
+    let shell_caught = shell.clone();
+    wait_until(cx, "counts and rule caught up", move |cx| {
+        let s = shell_caught.read(cx);
+        s.cat_counts.contains_key(&child) && s.rules.iter().any(|r| r.pattern == pattern)
     });
     let online = cx.update(|cx| *shell.read(cx).cat_counts.get(&child).unwrap());
     assert!(online >= before, "{online} >= {before} categorized");
@@ -279,19 +289,25 @@ fn a_written_pattern_categorizes_the_group_through_a_rule(cx: &mut TestAppContex
     queue_set_pattern(cx, handle, &shell, &merchant, "BEAN");
     queue_pick(cx, handle, &shell, &merchant, child);
     queue_categorize(cx, handle, &shell, merchant.clone());
-    wait_until(cx, "the BEAN rule exists", |cx| {
-        shell.read(cx).rules.iter().any(|r| r.pattern == "BEAN")
-    });
     let gone = merchant.clone();
     let shell_for_gone = shell.clone();
+    // The write's report: the carried counts land in the snapshot in the
+    // same step that defers the other sections (017 AC4), so the Rules
+    // visit below catches up for real.
     wait_until(cx, "queue group gone", move |cx| {
-        shell_for_gone
-            .read(cx)
-            .queue_view
-            .read(cx)
-            .groups
-            .iter()
-            .all(|g| g.merchant != gone)
+        let s = shell_for_gone.read(cx);
+        !s.catalog.read(cx).snap.uses.is_empty()
+            && s.queue_view
+                .read(cx)
+                .groups
+                .iter()
+                .all(|g| g.merchant != gone)
+    });
+    // 017 AC4: the rule and the category counts wait for a page to be
+    // shown — visiting the Rules page runs the categorize's catch-up.
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Rules, cx)));
+    wait_until(cx, "the BEAN rule exists", |cx| {
+        shell.read(cx).rules.iter().any(|r| r.pattern == "BEAN")
     });
     cx.update(|cx| {
         let rule = shell
@@ -348,6 +364,14 @@ fn the_regex_switch_makes_the_written_pattern_a_regex_rule(cx: &mut TestAppConte
     queue_toggle_regex(cx, handle, &merchant);
     queue_pick(cx, handle, &shell, &merchant, child);
     queue_categorize(cx, handle, &shell, merchant.clone());
+    // The write's report (the carried counts landed) before the catch-up.
+    let shell_written = shell.clone();
+    wait_until(cx, "queue write landed", move |cx| {
+        !shell_written.read(cx).catalog.read(cx).snap.uses.is_empty()
+    });
+    // 017 AC4: the rules section waits for a page to be shown — visiting
+    // the Rules page runs the categorize's catch-up.
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Rules, cx)));
     wait_until(cx, "the regex rule exists", |cx| {
         shell
             .read(cx)
@@ -397,6 +421,14 @@ fn enter_in_the_rule_input_categorizes_the_group(cx: &mut TestAppContext) {
         });
     });
     cx.simulate_keystrokes(handle, "enter");
+    // The write's report (the carried counts landed) before the catch-up.
+    let shell_written = shell.clone();
+    wait_until(cx, "queue write landed", move |cx| {
+        !shell_written.read(cx).catalog.read(cx).snap.uses.is_empty()
+    });
+    // 017 AC4: the rules section waits for a page to be shown — visiting
+    // the Rules page runs the categorize's catch-up.
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Rules, cx)));
     wait_until(cx, "the BEAN rule exists", |cx| {
         shell.read(cx).rules.iter().any(|r| r.pattern == "BEAN")
     });
@@ -537,7 +569,7 @@ pub(super) fn seed_queue_thousands(conn: &financi_db::rusqlite::Connection, grou
 
 /// The queue snapshot length — current on any page, since a hidden page
 /// defers applying (3.83).
-fn queue_len(shell: &Entity<Shell>, cx: &App) -> usize {
+pub(super) fn queue_len(shell: &Entity<Shell>, cx: &App) -> usize {
     shell.read(cx).catalog.read(cx).snap.queue.len()
 }
 
@@ -685,16 +717,27 @@ fn a_queue_group_at_the_very_bottom_can_still_be_categorized(cx: &mut TestAppCon
     let gone = last.clone();
     let shell_for_gone = shell.clone();
     // 3.84: the group leaves the list in the click's frame, so "gone" no
-    // longer means "written" — wait for the write's report too.
-    wait_until(cx, "bottom queue group categorized", move |cx| {
+    // longer means "written" — wait for the write's report: the carried
+    // counts land in the snapshot in the same step that defers the other
+    // sections (017 AC4), so the Rules visit below catches up for real.
+    wait_until(cx, "bottom queue group gone", move |cx| {
         let s = shell_for_gone.read(cx);
-        s.cat_counts.get(&child).copied().unwrap_or(0) == 2
-            && s.rules.iter().any(|r| r.pattern == gone)
+        !s.catalog.read(cx).snap.uses.is_empty()
             && s.queue_view
                 .read(cx)
                 .groups
                 .iter()
                 .all(|g| g.merchant != gone)
+    });
+    // 017 AC4: the counts and the rule wait for a page to be shown —
+    // visiting the Rules page runs the categorize's catch-up.
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Rules, cx)));
+    let pattern = last.clone();
+    let shell_caught = shell.clone();
+    wait_until(cx, "bottom queue group categorized", move |cx| {
+        let s = shell_caught.read(cx);
+        s.cat_counts.get(&child).copied().unwrap_or(0) == 2
+            && s.rules.iter().any(|r| r.pattern == pattern)
     });
     cx.update(|cx| {
         let s = shell.read(cx);
@@ -1056,15 +1099,30 @@ fn a_scrolled_queue_row_keeps_its_picker_and_can_categorize(cx: &mut TestAppCont
     queue_categorize(cx, handle, &shell, merchant.to_string());
     let gone = merchant.to_string();
     let shell_for_gone = shell.clone();
-    wait_until(cx, "scrolled queue group categorized", move |cx| {
+    // The write's report: the carried counts land in the snapshot in the
+    // same step that defers the other sections (017 AC4), so the Rules
+    // visit below catches up for real — "gone" alone is the click's
+    // optimistic frame and races the write.
+    wait_until(cx, "scrolled queue group gone", move |cx| {
         let s = shell_for_gone.read(cx);
-        s.rules.iter().any(|r| r.pattern == gone)
+        !s.catalog.read(cx).snap.uses.is_empty()
             && s.queue_view
                 .read(cx)
                 .groups
                 .iter()
                 .all(|g| g.merchant != gone)
     });
+    // 017 AC4: the rule waits for a page to be shown — a Rules visit runs
+    // the catch-up, then back to the queue for the end-of-list pass.
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Rules, cx)));
+    wait_until(cx, "scrolled row's rule landed", |cx| {
+        shell
+            .read(cx)
+            .rules
+            .iter()
+            .any(|r| r.pattern == "QUEUE MERCHANT 0152")
+    });
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::ToCategorize, cx)));
     // The same at the end of the list: the last row's picker is stable
     // across frames, picks, and categorizes.
     cx.update(|cx| {
@@ -1101,17 +1159,30 @@ fn a_scrolled_queue_row_keeps_its_picker_and_can_categorize(cx: &mut TestAppCont
         paints(cx, handle, format!("queue:categorize-state:{last}:enabled")),
         "picking a subcategory enables the last row's Categorize",
     );
+    // 017 AC4: the write's report is "the carried counts landed" — this
+    // categorize's new rule adds a `uses` entry on top of the first one,
+    // so the Rules visit below catches up for real.
+    let uses_before = cx.update(|cx| shell.read(cx).catalog.read(cx).snap.uses.len());
     queue_categorize(cx, handle, &shell, last.to_string());
     let gone = last.to_string();
     let shell_for_gone = shell.clone();
-    wait_until(cx, "last queue group categorized", move |cx| {
+    wait_until(cx, "last queue group gone", move |cx| {
         let s = shell_for_gone.read(cx);
-        s.rules.iter().any(|r| r.pattern == gone)
+        s.catalog.read(cx).snap.uses.len() > uses_before
             && s.queue_view
                 .read(cx)
                 .groups
                 .iter()
                 .all(|g| g.merchant != gone)
+    });
+    // 017 AC4: the Rules visit runs the catch-up that lands the rule.
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Rules, cx)));
+    wait_until(cx, "last queue group categorized", |cx| {
+        shell
+            .read(cx)
+            .rules
+            .iter()
+            .any(|r| r.pattern == "QUEUE MERCHANT 0299")
     });
 }
 
@@ -1752,5 +1823,91 @@ fn escape_on_the_queue_page_clears_the_error_then_propagates(cx: &mut TestAppCon
     wait_until(cx, "drill and legend selection cleared", |cx| {
         dash(cx, &shell).read(cx).filter.chart_parent.is_none()
             && dash(cx, &shell).read(cx).filter.legend_selection.is_none()
+    });
+}
+
+/// 017 AC2/AC4: the Categorize takes the fresh rule-use counts off its
+/// own write — they land in the snapshot with no query of their own, and
+/// the rules section is not reloaded at all until a page is shown. The
+/// catch-up visit then mirrors the new rule with the same count. The same
+/// pin for the Rules page's add path is
+/// `rules::the_added_rule_carries_its_uses_count_from_the_write`.
+// Reads the debug-only query log (3.77), so debug-only.
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn the_queue_categorize_reload_takes_the_counts_from_the_write(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| seed_queue_thousands(conn, 3));
+    wait_until(cx, "3 queue groups", |cx| queue_len(&shell, cx) == 3);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::ToCategorize, cx)));
+    wait_until(cx, "queue applied", |cx| {
+        shell.read(cx).queue_view.read(cx).groups.len() == 3
+    });
+    let child = cx.update(|cx| find_child(&shell, cx, "Groceries").unwrap());
+    let merchant = cx.update(|cx| {
+        shell.read(cx).queue_view.read(cx).groups[0]
+            .merchant
+            .clone()
+    });
+    queue_pick(cx, handle, &shell, &merchant, child);
+
+    // Count only the categorize's own write and reload.
+    shell.update(cx, |s, _| s.db.query_log().clear());
+    queue_categorize(cx, handle, &shell, merchant.clone());
+    let gone = merchant.clone();
+    let shell_counts = shell.clone();
+    wait_until(cx, "the write's counts landed in the snapshot", move |cx| {
+        shell_counts
+            .read(cx)
+            .catalog
+            .read(cx)
+            .snap
+            .uses
+            .values()
+            .sum::<usize>()
+            == 2
+            && shell_counts
+                .read(cx)
+                .queue_view
+                .read(cx)
+                .groups
+                .iter()
+                .all(|g| g.merchant != gone)
+    });
+
+    let names = cx.update(|cx| shell.read(cx).db.query_log().names());
+    assert!(
+        !names.contains(&"rule_use_stats".to_string()),
+        "the categorize carried its counts, so nothing scanned: {names:?}"
+    );
+    assert!(
+        !names.contains(&"list_rules".to_string()),
+        "017 AC4: the rules section waits for a page to be shown: {names:?}"
+    );
+
+    // The catch-up: showing the Rules page reloads the rules section,
+    // and the new rule shows with the count the write carried.
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Rules, cx)));
+    let pattern = merchant.clone();
+    let shell_rules = shell.clone();
+    wait_until(cx, "the catch-up mirrored the new rule", move |cx| {
+        shell_rules
+            .read(cx)
+            .rules
+            .iter()
+            .any(|r| r.pattern == pattern)
+    });
+    cx.update(|cx| {
+        let id = shell
+            .read(cx)
+            .rules
+            .iter()
+            .find(|r| r.pattern == merchant)
+            .map(|r| r.id)
+            .unwrap();
+        assert_eq!(
+            shell.read(cx).catalog.read(cx).snap.uses.get(&id).copied(),
+            Some(2),
+            "the group's two rows still count for the new rule after the catch-up"
+        );
     });
 }

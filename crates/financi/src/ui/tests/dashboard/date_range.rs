@@ -23,12 +23,39 @@ fn shell_starts_on_the_default_last_three_months(cx: &mut TestAppContext) {
     assert_eq!(db_setting(cx, &shell, UI_DATE_RANGE), None);
 }
 
+/// 017 T4: the shared shell helpers pin the filter clock to
+/// [`PINNED_TODAY`], so date-relative fixtures can't rot when the wall
+/// clock moves. The default filter's range, seen from the pinned clock,
+/// must cover the whole demo-fixture window (2026-09-01 .. 11-06) and
+/// the hand-written seeds (through 11-08).
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn the_pinned_test_clock_covers_the_demo_fixtures(cx: &mut TestAppContext) {
+    let (_handle, _shell) = open_shell(cx, |_| {});
+    assert_eq!(
+        DashboardState::today(),
+        PINNED_TODAY,
+        "opening a shell pins the filter clock"
+    );
+    let DateRange::Preset(preset) = DateRange::default() else {
+        unreachable!("the default range is the Last3Months preset")
+    };
+    let (from, to) = preset_range(preset, DashboardState::today());
+    let first_fixture = NaiveDate::from_ymd_opt(2026, 9, 1).unwrap();
+    let last_seed = NaiveDate::from_ymd_opt(2026, 11, 8).unwrap();
+    assert!(
+        from <= first_fixture && to >= last_seed,
+        "the default range {from}..={to} must cover the demo fixtures and seeds"
+    );
+}
+
 /// 21 T5 (date-rot fix): the suite's numbers — the 67-row import waits,
 /// the hard-coded `2026-09`–`2026-11` month grids — hold only while the
 /// default Last-3-months range covers the whole demo fixture (1 Sep –
 /// 13 Oct 2026). The pinned test clock keeps that true every day of the
 /// year; assert the invariant here so its loss is this one line instead
-/// of 34 import timeouts.
+/// of 34 import timeouts. The un-pinned fallback (no shell opened, so no
+/// [`pin_clock`]) is the compile-time pin in `DashboardState::today`.
 #[gpui::test]
 fn the_test_clock_keeps_the_default_range_over_the_fixture(_cx: &mut TestAppContext) {
     let (from, to) = preset_range(DatePreset::Last3Months, DashboardState::today());

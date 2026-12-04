@@ -31,7 +31,9 @@ pub mod overrides;
 pub use overrides::{apply_rule_from_merchant, clear_override, set_category, set_hidden};
 
 pub mod queue;
-pub use queue::{UncategorizedGroup, categorize_group, uncategorized_by_merchant};
+pub use queue::{
+    UncategorizedGroup, categorize_group, categorize_group_with_use, uncategorized_by_merchant,
+};
 
 pub mod repair;
 pub use repair::{repair_misclassified_card_payments, repair_row_hashes_from_bytes};

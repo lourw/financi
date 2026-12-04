@@ -12,6 +12,7 @@
 #![cfg(debug_assertions)]
 
 use super::dashboard::dash;
+use super::queue::{queue_categorize, queue_len, queue_pick, seed_queue_thousands};
 use super::transfers::seed_transfer_tie;
 use super::*;
 use crate::ui::page::PageEntity;
@@ -404,6 +405,224 @@ fn a_dirty_hidden_page_applies_the_snapshot_when_shown(cx: &mut TestAppContext) 
             q.groups,
             s.catalog.read(cx).snap.queue,
             "the visit must show the current snapshot"
+        );
+    });
+}
+
+/// 017 AC4: a queue Categorize reloads its queue groups and takes the rule
+/// use counts off the write — one query, nothing else. The other pages are
+/// only dirtied: their sections reload lazily, run by the first page that
+/// reads them after the categorize.
+#[gpui::test]
+fn categorize_reloads_only_the_queue_and_counts(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| seed_queue_thousands(conn, 3));
+    wait_until(cx, "3 queue groups", |cx| queue_len(&shell, cx) == 3);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::ToCategorize, cx)));
+    wait_until(cx, "queue applied", |cx| {
+        shell.read(cx).queue_view.read(cx).groups.len() == 3
+    });
+    wait_idle(cx, &shell);
+    let child = cx.update(|cx| find_child(&shell, cx, "Groceries").unwrap());
+    let merchant = cx.update(|cx| {
+        shell.read(cx).queue_view.read(cx).groups[0]
+            .merchant
+            .clone()
+    });
+    queue_pick(cx, handle, &shell, &merchant, child);
+    assert_eq!(cx.update(|cx| shell.read(cx).uncategorized_visible), 6);
+
+    // Count only the categorize's own write and reload.
+    shell.update(cx, |s, _| s.db.query_log().clear());
+    queue_categorize(cx, handle, &shell, merchant.clone());
+    let gone = merchant.clone();
+    let shell_snap = shell.clone();
+    wait_until(cx, "the group left the queue snapshot", move |cx| {
+        shell_snap
+            .read(cx)
+            .catalog
+            .read(cx)
+            .snap
+            .queue
+            .iter()
+            .all(|g| g.merchant != gone)
+    });
+    wait_idle(cx, &shell);
+    let names = cx.update(|cx| logged(cx, &shell));
+    assert_eq!(
+        names,
+        ["uncategorized_by_merchant".to_string()],
+        "the categorize reloads its queue groups and nothing else"
+    );
+    // The rule-use counts rode the write: they are in the snapshot, and no
+    // query ran for them (the exact log above is the proof).
+    cx.update(|cx| {
+        let snap = &shell.read(cx).catalog.read(cx).snap;
+        assert_eq!(snap.uses.len(), 1, "one rule, one count: {:?}", snap.uses);
+        assert_eq!(
+            snap.uses.values().next(),
+            Some(&2),
+            "the group's two rows count for the new rule"
+        );
+        assert_eq!(snap.rule_totals.len(), 1);
+    });
+    // The other pages were only dirtied: the sidebar pill still shows the
+    // pre-categorize count until a page runs the deferred catch-up.
+    assert_eq!(cx.update(|cx| shell.read(cx).uncategorized_visible), 6);
+
+    // Showing the Rules page runs the deferred reload — once.
+    shell.update(cx, |s, _| s.db.query_log().clear());
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Rules, cx)));
+    let pattern = merchant.clone();
+    let shell_rules = shell.clone();
+    wait_until(cx, "the Rules page shows the new rule", move |cx| {
+        shell_rules
+            .read(cx)
+            .rules
+            .iter()
+            .any(|r| r.pattern == pattern)
+    });
+    wait_idle(cx, &shell);
+    let names = cx.update(|cx| logged(cx, &shell));
+    assert_logged(
+        &names,
+        &[
+            "list_categories",
+            "transaction_counts",
+            "list_rules",
+            "rule_use_stats",
+            "sidebar_counts",
+        ],
+        &[
+            // The queue reloaded with the write; the visit does not repeat it.
+            "uncategorized_by_merchant",
+            "list_accounts",
+            "list_imports",
+            "list_transfer_reviews",
+            "dashboard",
+            "count_transactions_filtered",
+            "list_transactions_page",
+        ],
+    );
+    cx.update(|cx| {
+        let s = shell.read(cx);
+        assert_eq!(
+            s.uncategorized_visible, 4,
+            "the catch-up moved the sidebar pill"
+        );
+        assert!(
+            !s.rules_page.read(cx).dirty(),
+            "the visit consumed the dirty flag"
+        );
+        let id = s
+            .rules
+            .iter()
+            .find(|r| r.pattern == merchant)
+            .map(|r| r.id)
+            .unwrap();
+        assert_eq!(
+            s.catalog.read(cx).snap.uses.get(&id).copied(),
+            Some(2),
+            "the new rule keeps its written count through the catch-up"
+        );
+    });
+}
+
+/// 017 AC4's burst: five Categorize clicks in a row. Each click's toast
+/// lands with its own write, and each click's reload is its one queue
+/// query — nothing else runs between the clicks (no reload storm), every
+/// write's counts ride along, and the deferred catch-up is still a single
+/// reload on the next page shown.
+#[gpui::test]
+fn five_consecutive_categorizes_reload_only_the_queue_each(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| seed_queue_thousands(conn, 5));
+    wait_until(cx, "5 queue groups", |cx| queue_len(&shell, cx) == 5);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::ToCategorize, cx)));
+    wait_until(cx, "queue applied", |cx| {
+        shell.read(cx).queue_view.read(cx).groups.len() == 5
+    });
+    wait_idle(cx, &shell);
+    let child = cx.update(|cx| find_child(&shell, cx, "Groceries").unwrap());
+    let merchants: Vec<String> = cx.update(|cx| {
+        shell
+            .read(cx)
+            .queue_view
+            .read(cx)
+            .groups
+            .iter()
+            .map(|g| g.merchant.clone())
+            .collect()
+    });
+
+    shell.update(cx, |s, _| s.db.query_log().clear());
+    for merchant in &merchants {
+        queue_pick(cx, handle, &shell, merchant, child);
+        queue_categorize(cx, handle, &shell, merchant.clone());
+        // The toast lands with this click's write, before the next click:
+        // each click is acknowledged by its own DB completion.
+        let want = format!("Categorized {merchant}");
+        let shell_toast = shell.clone();
+        wait_until(cx, "the click's toast", move |cx| {
+            last_toast(&shell_toast, cx) == Some((want.clone(), false))
+        });
+        // The keyed queue reload for this click landed: the group left the
+        // snapshot (the query is logged before the merge).
+        let gone = merchant.clone();
+        let shell_snap = shell.clone();
+        wait_until(cx, "the group left the queue snapshot", move |cx| {
+            shell_snap
+                .read(cx)
+                .catalog
+                .read(cx)
+                .snap
+                .queue
+                .iter()
+                .all(|g| g.merchant != gone)
+        });
+    }
+    wait_idle(cx, &shell);
+    let names = cx.update(|cx| shell.read(cx).db.query_log().names());
+    assert_eq!(
+        names,
+        vec!["uncategorized_by_merchant".to_string(); 5],
+        "five clicks, five queue queries, nothing else — no reload storm"
+    );
+    cx.update(|cx| {
+        let snap = &shell.read(cx).catalog.read(cx).snap;
+        assert_eq!(
+            snap.uses.values().sum::<usize>(),
+            10,
+            "all five writes' counts rode the writes: {:?}",
+            snap.uses
+        );
+    });
+
+    // The deferred half is still owed once, not five times: the next page
+    // shown runs the catch-up — a single pass, and it never repeats the
+    // queue query the writes already ran.
+    shell.update(cx, |s, _| s.db.query_log().clear());
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Rules, cx)));
+    wait_until(cx, "all five rules show", |cx| {
+        shell.read(cx).rules.len() == 5
+    });
+    wait_idle(cx, &shell);
+    let names = cx.update(|cx| shell.read(cx).db.query_log().names());
+    assert_eq!(
+        names
+            .iter()
+            .filter(|n| n.as_str() == "rule_use_stats")
+            .count(),
+        1,
+        "the deferred sections reload once: {names:?}"
+    );
+    assert!(
+        !names.contains(&"uncategorized_by_merchant".to_string()),
+        "the catch-up must not repeat the queue reload: {names:?}"
+    );
+    cx.update(|cx| {
+        assert_eq!(
+            shell.read(cx).uncategorized_visible,
+            0,
+            "the catch-up moved the sidebar pill to empty"
         );
     });
 }

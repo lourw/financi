@@ -59,6 +59,12 @@ pub enum PageEvent {
         Domains,
         std::collections::HashMap<i64, financi_db::rules::RuleUse>,
     ),
+    /// A queue categorize landed (017 AC4): the narrow half of
+    /// [`Catalog::changed`](crate::ui::catalog::Catalog::changed) — the
+    /// carried use counts patch the snapshot, only the queue reloads
+    /// now, and every other affected section waits for the page that
+    /// reads it to be shown again.
+    Categorized(std::collections::HashMap<i64, financi_db::rules::RuleUse>),
     /// Reload everything from the DB (launch, import, undo, restore).
     Refresh,
     /// Drop every page's transient state and re-read it from the DB (after

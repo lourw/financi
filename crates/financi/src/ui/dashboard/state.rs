@@ -702,21 +702,54 @@ impl PageEntity for DashboardState {
     }
 }
 
+/// Debug-only pin for the filter clock (project lesson: views and seeded
+/// tests must not read the wall clock directly, or date-relative fixtures
+/// rot). 0 = unset; otherwise the pinned day as `num_days_from_ce()`.
+/// Process-wide on purpose: one process, one "today" for every shell.
+#[cfg(debug_assertions)]
+static TODAY_PIN: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// Pin [`DashboardState::today`] to `day` (debug builds only). Idempotent,
+/// so every shell-creating test helper may call it; the UI test suite pins
+/// to a date inside the demo fixtures so `DateRange::default()` keeps
+/// covering them whatever day the suite runs. Test builds only — the
+/// app never moves its own clock (the `#[cfg(test)]` hook pattern).
+#[cfg(all(debug_assertions, test))]
+pub(in crate::ui) fn pin_today(day: NaiveDate) {
+    use std::sync::atomic::Ordering;
+    TODAY_PIN.store(chrono::Datelike::num_days_from_ce(&day), Ordering::Relaxed);
+}
+
 impl DashboardState {
     /// Today, for the preset ranges; `preset_range` itself never reads a
-    /// clock. Fixture rot: under `cfg(test)` the clock is pinned (the
-    /// lesson's pinable "today"), not read from the wall clock — every
-    /// demo fixture and test seed is dated 2026-09-01..2026-11-07 and a
-    /// real calendar past the preset windows rots the date-relative
-    /// tests (on 2026-12-01 `Last 3 months` dropped the September rows
-    /// and 35 import-driven tests timed out waiting for a dashboard that
-    /// could no longer reach its expected rows). Pinned: 2026-11-07, the
-    /// last seeded day, so every fixture row falls inside every preset
-    /// the tests exercise and the pinned month keeps the default preset
-    /// what the expectations assume. Tests that derive their own dates
-    /// read them from this same seam, so they stay self-consistent
-    /// against the pin.
+    /// clock. Debug builds honor the [`pin_today`] pin; release builds
+    /// always read the local clock.
+    ///
+    /// Fixture rot: under `cfg(test)` the clock is pinned even when
+    /// nothing called [`pin_today`] (the lesson's pinable "today"), never
+    /// read from the wall clock — every demo fixture and test seed is
+    /// dated 2026-09-01..2026-11-08 and a real calendar past the preset
+    /// windows rots the date-relative tests (on 2026-12-01 `Last 3
+    /// months` dropped the September rows and 35 import-driven tests
+    /// timed out waiting for a dashboard that could no longer reach its
+    /// expected rows). The fallback is 2026-11-07, so every fixture row
+    /// falls inside every preset the tests exercise and the pinned month
+    /// keeps the default preset what the expectations assume; the UI
+    /// suite pins later still (its seeds run through 2026-11-08, see
+    /// `tests::PINNED_TODAY`). Tests that derive their own dates read
+    /// them from this same seam, so they stay self-consistent against
+    /// whichever pin is in effect.
     pub(in crate::ui) fn today() -> NaiveDate {
+        #[cfg(debug_assertions)]
+        {
+            use std::sync::atomic::Ordering;
+            let pinned = TODAY_PIN.load(Ordering::Relaxed);
+            if pinned != 0
+                && let Some(day) = NaiveDate::from_num_days_from_ce_opt(pinned)
+            {
+                return day;
+            }
+        }
         #[cfg(test)]
         {
             NaiveDate::from_ymd_opt(2026, 11, 7).unwrap()

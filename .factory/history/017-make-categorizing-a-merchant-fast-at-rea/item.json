@@ -1,0 +1,310 @@
+{
+  "version": 1,
+  "id": 17,
+  "slug": "make-categorizing-a-merchant-fast-at-rea",
+  "title": "Make categorizing a merchant fast at real scale",
+  "kind": "perf",
+  "scope": "categorize",
+  "priority": 2,
+  "status": "merged",
+  "park_reason": "",
+  "base": "994f293a9954e8eebd93d8cabb9aa4d86b21c756",
+  "created": 1795850319.4807043,
+  "updated": 1796341183.4569385,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Incremental rule apply for a newly added rule",
+      "covers": "AC1,AC3",
+      "deps": "",
+      "status": "verified",
+      "sha": "7c44c2789040ab991c0ce3068e4f3511b7771dbc",
+      "note": "add_rule now applies incrementally (instr-prefiltered, Unicode-safe superset); both paths provably store identical categories; gate green; LARGE release perf test left ignored (cargo blocked).",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Cheap group match check and use counts from categorize_group",
+      "covers": "AC2,AC3",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "994f293a9954e8eebd93d8cabb9aa4d86b21c756",
+      "note": "Test-only fix round: de-tautologized the with_use DB test (exact per-rule counts) and added the missing queue-path query-log test pinning the rule_use_stats skip; gate PASS.",
+      "fixes": 1
+    },
+    {
+      "n": 3,
+      "title": "Reload only what a categorize changes",
+      "covers": "AC4",
+      "deps": "T2",
+      "status": "dropped",
+      "note": "Replaced by T4 (pin the test clock: the 37 suite-wide import-wait failures were pre-existing date rot, not the WIP) + T5 (land the in-flight narrow-reload work, which compiles and passes its own tests).",
+      "fixes": 2
+    },
+    {
+      "n": 4,
+      "title": "Pin the UI test clock so date-relative fixtures stop rotting",
+      "covers": "AC4",
+      "deps": "T2",
+      "status": "verified",
+      "sha": "98a3584c5b4200f0b288b23a48be1a425f4168c3",
+      "note": "Test clock pinned to 2026-11-15 (covers fixtures + seeds; packet's 10-15 excluded November data); gate PASS on format/lint/test; report includes the pin-date deviation and the AC4 WIP stale-section follow-up for T5.",
+      "fixes": 1
+    },
+    {
+      "n": 5,
+      "title": "Reload only what a categorize changes (land the in-flight work)",
+      "covers": "AC4",
+      "deps": "T4",
+      "status": "verified",
+      "sha": "814bda54170387be35886ecb0deb3713a7969135",
+      "note": "6 impl files were already committed at 98a3584; verified AC4 end to end and added the five-click burst test (exact query log, per-click toasts, single deferred catch-up) — gate PASS.",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 18,
+    "cost_usd": 0,
+    "secs": 48343.940514528,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1795850319.4820852,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1795850319.5302954,
+      "kind": "doc",
+      "msg": "imported plan (3 tasks)"
+    },
+    {
+      "ts": 1795850319.533057,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1795987240.77454,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1795991659.060948,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1795991676.4002404,
+      "task": 1,
+      "kind": "commit",
+      "msg": "7c44c278 2 files changed, 291 insertions(+), 17 deletions(-)"
+    },
+    {
+      "ts": 1795992734.349971,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1795992744.281839,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1795996647.1670043,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1795996662.9802122,
+      "task": 2,
+      "kind": "commit",
+      "msg": "e9dc389a 4 files changed, 145 insertions(+), 10 deletions(-)"
+    },
+    {
+      "ts": 1795997682.2121918,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1795997683.5770035,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: verifier returned no VERDICT block"
+    },
+    {
+      "ts": 1795999494.3258076,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1795999512.112125,
+      "task": 2,
+      "kind": "commit",
+      "msg": "994f293a 2 files changed, 74 insertions(+), 8 deletions(-)"
+    },
+    {
+      "ts": 1796000548.7439046,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796000566.0944934,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796000566.108745,
+      "task": 3,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/queue.rs:413-510` → `crates/financi/src/ui/queue.rs:410-507`"
+    },
+    {
+      "ts": 1796000566.1171212,
+      "task": 3,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/catalog.rs:380-460` → `crates/financi/src/ui/catalog.rs:392-472`"
+    },
+    {
+      "ts": 1796014055.369026,
+      "kind": "status",
+      "msg": "ready (manual)"
+    },
+    {
+      "ts": 1796307428.9164178,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1796307428.9467504,
+      "task": 3,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/catalog.rs:392-472` → `crates/financi/src/ui/catalog.rs:395-475`"
+    },
+    {
+      "ts": 1796308329.4548557,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796314130.932812,
+      "task": 3,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796319301.4669406,
+      "task": 3,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796322733.1759198,
+      "task": 3,
+      "kind": "task",
+      "msg": "blocked: still failing after 2 fix rounds: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796325443.5172439,
+      "task": 4,
+      "kind": "task",
+      "msg": "added: Pin the UI test clock so date-relative fixtures stop rotting"
+    },
+    {
+      "ts": 1796325487.0545828,
+      "task": 5,
+      "kind": "task",
+      "msg": "added: Reload only what a categorize changes (land the in-flight work)"
+    },
+    {
+      "ts": 1796325493.5897448,
+      "task": 3,
+      "kind": "task",
+      "msg": "dropped: Replaced by T4 (pin the test clock: the 37 suite-wide import-wait failures were pre-existing date rot, not the WIP) + T5 (land the in-flight narrow-reload work, which compiles and passes its own tests)."
+    },
+    {
+      "ts": 1796325525.4118173,
+      "kind": "item",
+      "msg": "rescoped: T3's real blocker was pre-existing suite-wide date rot (default Last3Months stopped covering the Sep fixtures on Dec 1), not the reload work; split into T4 (pin the test clock, green gate) and T5 (land the already-passing in-flight WIP), T3 dropped, all ACs covered."
+    },
+    {
+      "ts": 1796330206.8980258,
+      "task": 4,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796337129.262842,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796337156.4636943,
+      "task": 4,
+      "kind": "commit",
+      "msg": "98a3584c 10 files changed, 496 insertions(+), 55 deletions(-)"
+    },
+    {
+      "ts": 1796338503.650979,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796338525.3213246,
+      "task": 4,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796340158.515717,
+      "task": 5,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796340175.5631235,
+      "task": 5,
+      "kind": "commit",
+      "msg": "814bda54 1 file changed, 100 insertions(+)"
+    },
+    {
+      "ts": 1796340934.1240664,
+      "task": 5,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796340943.2450995,
+      "task": 5,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796340943.247741,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796341176.1717794,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1796341183.4581852,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

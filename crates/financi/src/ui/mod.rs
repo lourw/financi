@@ -49,7 +49,7 @@ use financi_db::import::{
     CommitOptions, ImportEntry, TransactionRow, commit_import, list_imports, plan_import,
     undo_last_import,
 };
-use financi_db::queue::{UncategorizedGroup, categorize_group, uncategorized_by_merchant};
+use financi_db::queue::{UncategorizedGroup, categorize_group_with_use, uncategorized_by_merchant};
 use financi_db::rules::{
     PatternPreview, RuleUse, add_rule_with_use, delete_rule_with_use, list_rules,
     move_rules_with_use, preview_pattern_matches, rule_matches, rule_use_stats,
@@ -811,6 +811,15 @@ impl Shell {
     }
 
     fn go_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        // 017 AC4: the first page shown after a categorize runs the
+        // catch-up the categorize deferred — the shared sections it
+        // skipped reload once, here. With nothing deferred the switch
+        // still issues no query (3.78's page-switch invariant).
+        if self.catalog.read(cx).has_pending() {
+            let generation = self.next_generation();
+            self.catalog
+                .update(cx, |catalog, cx| catalog.flush_pending(generation, cx));
+        }
         self.page = page;
         // 3.11: no transient UI travels across a page switch — the two-click
         // confirmations, the rule offer and the inline rename editor all
@@ -866,6 +875,14 @@ impl Shell {
             PageEvent::Changed(domains) => self.changed(*domains, window, cx),
             PageEvent::ChangedWithRuleUse(domains, rule_use) => {
                 self.changed_with_rule_use(*domains, Some(rule_use.clone()), window, cx)
+            }
+            PageEvent::Categorized(rule_use) => {
+                // 017 AC4: the narrow write — queue reloads now, counts
+                // land in place, the rest waits for a page to be shown.
+                let generation = self.next_generation();
+                self.catalog.update(cx, |catalog, cx| {
+                    catalog.categorized(generation, rule_use.clone(), window, cx);
+                });
             }
             PageEvent::Refresh => self.refresh(window, cx),
             PageEvent::ResetPages => self.reset_pages_after_restore(window, cx),

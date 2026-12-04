@@ -241,6 +241,10 @@ pub(super) struct Catalog {
     /// The full reload's waiter. A newer full reload replaces it; the
     /// writer thread runs the jobs in order.
     full_task: Option<Task<()>>,
+    /// 017 AC4: the sections a categorize invalidated but did not reload
+    /// — the deferred half of its narrow change. `Shell::go_page` runs
+    /// them through [`Catalog::flush_pending`] when a page is next shown.
+    pending: u16,
     /// 3.78 review fix: the newest generation whose result has been
     /// applied to each section bit. The queues order *jobs*, not the
     /// continuations that apply their results: a finished job's result
@@ -293,6 +297,7 @@ impl Catalog {
             db,
             snap: Snapshot::default(),
             full_task: None,
+            pending: 0,
             applied_gen: [0; 7],
             compiled: Rc::new(CompiledRules::new(&[])),
             patterns: Rc::new(HashMap::new()),
@@ -360,6 +365,9 @@ impl Catalog {
         cx: &mut Context<Self>,
     ) {
         let sections = sections_for(domains);
+        // 017 AC4: this reload covers whatever a categorize deferred —
+        // drop those bits so the next page shown does not repeat it.
+        self.pending &= !sections;
         if sections == S_ALL {
             self.reload_full(domains, generation, None, window, cx);
             return;
@@ -410,6 +418,104 @@ impl Catalog {
         .detach();
     }
 
+    /// 017 AC4: a queue categorize landed, carrying the rule-use counts
+    /// its own write counted. The narrow half of [`Self::changed`]: the
+    /// counts patch the snapshot in place (no query), the queue reloads
+    /// its groups now through the shared keyed queue, and the rest of
+    /// `RULES_TX`'s sections go [`pending`](Self::pending) — dirtied for
+    /// the pages that read them and reloaded by the next page shown
+    /// ([`Self::flush_pending`]). The event still reports `RULES_TX`, so
+    /// hidden pages mark themselves dirty exactly as a full rule write
+    /// would; a burst of categorizes coalesces its reloads by key.
+    pub(super) fn categorized(
+        &mut self,
+        generation: u64,
+        rule_use: HashMap<i64, RuleUse>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The write counted these rules absolutely; last write wins, and
+        // the next full `rule_use_stats` (the flush, an import) replaces
+        // the whole map anyway.
+        for (id, use_) in rule_use {
+            self.snap.uses.insert(id, use_.count);
+            self.snap.rule_totals.insert(id, use_.total_cents);
+        }
+        self.pending |= S_CATEGORIES | S_RULES | S_SIDEBAR;
+        let db = self.db.clone();
+        let log = db.query_log();
+        let key = format!("catalog:{S_QUEUE}");
+        cx.spawn_in(window, async move |this, cx| {
+            let result = db
+                .call_keyed(&key, move |c| load_sections(c, &log, S_QUEUE, None))
+                .await;
+            let _ = this.update_in(cx, |this, _window, cx| match result {
+                Ok(snapshot) => {
+                    let fresh = this.fresh(S_QUEUE, generation);
+                    this.merge(fresh, snapshot);
+                    cx.emit(DataChanged {
+                        domains: Domains::RULES_TX,
+                        generation,
+                        error: None,
+                        startup: None,
+                    });
+                }
+                Err(DbError::Superseded) => {}
+                Err(e) => cx.emit(DataChanged {
+                    domains: Domains::RULES_TX,
+                    generation,
+                    error: Some(e.to_string()),
+                    startup: None,
+                }),
+            });
+        })
+        .detach();
+    }
+
+    /// 017 AC4: does a categorize still owe the pages a catch-up reload?
+    pub(super) fn has_pending(&self) -> bool {
+        self.pending != 0
+    }
+
+    /// 017 AC4: run the reload a categorize deferred — the sections it
+    /// left stale, with no carried counts (a fresh `rule_use_stats`
+    /// settles every rule). [`Shell`](crate::ui::Shell) shows a page: the
+    /// first visit after the categorize pays for the catch-up, once.
+    pub(super) fn flush_pending(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let sections = std::mem::take(&mut self.pending);
+        if sections == 0 {
+            return;
+        }
+        let db = self.db.clone();
+        let log = db.query_log();
+        let key = format!("catalog:{sections}");
+        cx.spawn(async move |this, cx| {
+            let result = db
+                .call_keyed(&key, move |c| load_sections(c, &log, sections, None))
+                .await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(snapshot) => {
+                    let fresh = this.fresh(sections, generation);
+                    this.merge(fresh, snapshot);
+                    cx.emit(DataChanged {
+                        domains: Domains::RULES_TX,
+                        generation,
+                        error: None,
+                        startup: None,
+                    });
+                }
+                Err(DbError::Superseded) => {}
+                Err(e) => cx.emit(DataChanged {
+                    domains: Domains::RULES_TX,
+                    generation,
+                    error: Some(e.to_string()),
+                    startup: None,
+                }),
+            });
+        })
+        .detach();
+    }
+
     /// Reload everything in one writer-thread job: the launch load and the
     /// import / undo / restore flows, where every part of the read model
     /// really is suspect. One job, so `job_count` stays at one for the
@@ -424,6 +530,9 @@ impl Catalog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // 017 AC4: everything is suspect and everything reloads — the
+        // categorize's deferred sections are covered by this job.
+        self.pending = 0;
         let db = self.db.clone();
         let log = db.query_log();
         self.full_task = Some(cx.spawn_in(window, async move |this, cx| {

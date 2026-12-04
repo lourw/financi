@@ -12,6 +12,8 @@
 //! [`add_rule`], which re-runs the rules (2.5) and categorizes the whole
 //! group and everything else the rule matches (3.95: the rule's pattern
 //! may be written by the user, not just the merchant name).
+//! [`categorize_group_with_use`] is the same action carrying the fresh
+//! rule-use counts (017).
 
 use std::collections::HashMap;
 
@@ -21,7 +23,7 @@ use rusqlite::Connection;
 
 use crate::DbError;
 use crate::Result;
-use crate::rules::add_rule;
+use crate::rules::{RuleUse, add_rule, rule_use_stats};
 
 /// One queue entry: every uncategorized transaction of one merchant.
 /// `total_cents` is the signed sum (negative = money out), never absolute.
@@ -144,10 +146,37 @@ pub fn categorize_group(
     add_rule(conn, pattern, is_regex, category_id)
 }
 
+/// [`categorize_group`] plus the fresh rule-use counts (the
+/// [`crate::rules::add_rule_with_use`] shape of 3.55), so the queue's
+/// reload takes the counts off the action instead of running its own
+/// `rule_use_stats` scan afterwards (017 AC2). The counts are one full
+/// [`rule_use_stats`] aggregate over the categorized database —
+/// deliberately *not* folded into [`categorize_group`]: the queue
+/// action's AC3 budget is the narrow rule apply alone, so the scan
+/// stays opt-in.
+pub fn categorize_group_with_use(
+    conn: &Connection,
+    merchant: &str,
+    pattern: Option<&str>,
+    is_regex: bool,
+    category_id: i64,
+) -> Result<(i64, HashMap<i64, RuleUse>)> {
+    let rule_id = categorize_group(conn, merchant, pattern, is_regex, category_id)?;
+    let rule_use = rule_use_stats(conn)?;
+    Ok((rule_id, rule_use))
+}
+
 /// Does `pattern` match at least one of the group's transactions — the
 /// same rows [`uncategorized_by_merchant`] groups (uncategorized, not
 /// hidden, cleaned merchant equal)? The comparison runs in Rust because
-/// the merchant is parsed, not stored.
+/// the merchant is parsed, not stored — but SQL narrows the rows first
+/// (017): every group row carries `merchant` as an exact substring of
+/// its `description_raw` (`merchant()` only cuts text *out of* the
+/// description), and `instr`/`lower` apply byte-wise to both sides, so
+/// the containment survives non-ASCII text and the filter can never
+/// drop a row the Rust check would accept. It is a superset, not a
+/// second definition of the group: the check below still decides every
+/// candidate.
 fn pattern_matches_group(
     conn: &Connection,
     merchant: &str,
@@ -155,9 +184,10 @@ fn pattern_matches_group(
 ) -> Result<bool> {
     let mut stmt = conn.prepare(
         "SELECT description_raw FROM transactions
-          WHERE category_id IS NULL AND hidden = 0",
+          WHERE category_id IS NULL AND hidden = 0
+            AND instr(lower(description_raw), lower(?1)) > 0",
     )?;
-    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    let rows = stmt.query_map([merchant], |r| r.get::<_, String>(0))?;
     for row in rows {
         let description_raw = row?;
         if financi_core::parse::merchant(&description_raw) == merchant
@@ -553,5 +583,112 @@ mod tests {
         );
         assert!(crate::rules::list_rules(&conn).unwrap().is_empty());
         assert_eq!(category_of(&conn, row), None);
+    }
+
+    /// 017 AC2: `categorize_group_with_use` returns the fresh counts —
+    /// the queue's reload takes them off the action instead of scanning
+    /// again. The expectations are written out by hand rather than
+    /// compared to another `rule_use_stats` call: a map computed *before*
+    /// the categorize (the new rule absent), or carrying only the new
+    /// rule, fails just as loudly as a wrong total.
+    #[test]
+    fn categorize_group_with_use_matches_rule_use_stats() {
+        let conn = open_in_memory().unwrap();
+        let coffee = child_category(&conn, "Coffee");
+        let dining = child_category(&conn, "Dining");
+        add_tx(&conn, "COFFEE    VANCOUVER BC", -450, "2026-10-31");
+        add_tx(&conn, "COFFEE    NEW WEST", 150, "2026-11-02");
+        // An older rule that decided a row, so the map holds more than
+        // the new rule's entry.
+        add_tx(&conn, "BISTRO  VANCOUVER", -3000, "2026-10-20");
+        let bistro_rule = categorize_group(&conn, "BISTRO", None, false, dining).unwrap();
+
+        let (rule, rule_use) =
+            categorize_group_with_use(&conn, "COFFEE", None, false, coffee).unwrap();
+        assert!(rule > 0 && rule != bistro_rule, "the new rule's id");
+        assert_eq!(
+            rule_use.get(&rule),
+            Some(&crate::rules::RuleUse {
+                count: 2,
+                total_cents: -300,
+            }),
+            "the new rule already counts its group (refund nets in)"
+        );
+        assert_eq!(
+            rule_use.get(&bistro_rule),
+            Some(&crate::rules::RuleUse {
+                count: 1,
+                total_cents: -3000,
+            }),
+            "the older rule's counts ride along"
+        );
+        assert_eq!(
+            rule_use.len(),
+            2,
+            "exactly the two rules that decided rows — no stale or extra entries"
+        );
+    }
+
+    /// 017 AC3: the queue action writes only the rows the new rule matches
+    /// — an UPDATE trigger on `transactions` counts every row the write
+    /// touches. Non-matching and locked rows stay out of the count.
+    #[test]
+    fn categorize_group_writes_only_matching_rows() {
+        let conn = open_in_memory().unwrap();
+        let cat = child_category(&conn, "Coffee");
+        let group = [
+            add_tx(&conn, "COFFEE    VANCOUVER BC", -450, "2026-10-31"),
+            add_tx(&conn, "COFFEE    NEW WEST", -350, "2026-11-02"),
+        ];
+        let outsider = add_tx(&conn, "BISTRO  VANCOUVER", -3000, "2026-10-20");
+        let locked = add_tx(&conn, "COFFEE LOCKED", -100, "2026-10-21");
+        conn.execute(
+            "UPDATE transactions SET category_locked = 1, category_id = ?1 WHERE id = ?2",
+            (cat, locked),
+        )
+        .unwrap();
+
+        // Counter armed after the setup writes, so it counts only the
+        // categorize itself.
+        conn.execute_batch(
+            "CREATE TABLE tx_updates (n INTEGER NOT NULL);
+             INSERT INTO tx_updates VALUES (0);
+             CREATE TRIGGER count_tx_updates BEFORE UPDATE ON transactions BEGIN
+                 UPDATE tx_updates SET n = n + 1;
+             END;",
+        )
+        .unwrap();
+
+        categorize_group(&conn, "COFFEE", None, false, cat).unwrap();
+
+        let written: i64 = conn
+            .query_row("SELECT n FROM tx_updates", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            written,
+            group.len() as i64,
+            "only the group's two rows were written"
+        );
+        for id in group {
+            assert_eq!(category_of(&conn, id), Some(cat));
+        }
+        assert_eq!(
+            category_of(&conn, outsider),
+            None,
+            "the BISTRO row was not touched"
+        );
+    }
+
+    /// The SQL pre-filter of the group check applies `lower` byte-wise on
+    /// both sides, so a merchant with non-ASCII bytes — which SQLite's
+    /// ASCII-only `lower` does not fold — still finds its rows.
+    #[test]
+    fn categorize_group_matches_non_ascii_merchant() {
+        let conn = open_in_memory().unwrap();
+        let cat = child_category(&conn, "Coffee");
+        let row = add_tx(&conn, "CAFÉ  ARTERA  TORONTO", -525, "2026-10-30");
+
+        categorize_group(&conn, "CAFÉ", None, false, cat).unwrap();
+        assert_eq!(category_of(&conn, row), Some(cat));
     }
 }

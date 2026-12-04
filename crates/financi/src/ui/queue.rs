@@ -452,7 +452,9 @@ impl QueuePage {
 
     /// Categorize a whole merchant group: creates the rule the row's
     /// pattern input holds (blank: the merchant-name substring rule) and
-    /// re-runs the rules (3.95's `categorize_group`).
+    /// re-runs the rules (3.95's `categorize_group`). 017: the write
+    /// carries the fresh rule-use counts, so the reload skips its own
+    /// `rule_use_stats` pass.
     pub(super) fn categorize_merchant(
         &mut self,
         merchant: String,
@@ -511,7 +513,7 @@ impl QueuePage {
         // continuation and swallow its refresh.
         cx.spawn_in(window, async move |this, cx| {
             let result = on_db(&db, move |c| {
-                categorize_group(
+                categorize_group_with_use(
                     c,
                     &merchant_for_db,
                     pattern.as_deref(),
@@ -522,12 +524,17 @@ impl QueuePage {
             .await;
             let _ = this.update_in(cx, |this, _window, cx| {
                 match result {
-                    Ok(_rule_id) => {
+                    Ok((_rule_id, rule_use)) => {
                         cx.emit(PageEvent::Toast {
                             message: toast,
                             error: false,
                         });
                         this.error = None;
+                        // 017 AC2/AC4: the counts came off the write, so
+                        // the rules section skips the `rule_use_stats`
+                        // scan, and only the queue reloads now — the
+                        // other sections wait for their page to be shown.
+                        cx.emit(PageEvent::Categorized(rule_use));
                     }
                     Err(e) => {
                         if let Some((index, group)) = undo
@@ -547,9 +554,11 @@ impl QueuePage {
                             message: e,
                             error: true,
                         });
+                        // Nothing was written, so there are no counts to
+                        // carry: the plain reload as before.
+                        cx.emit(PageEvent::Changed(Domains::RULES_TX));
                     }
                 }
-                cx.emit(PageEvent::Changed(Domains::RULES_TX));
             });
         })
         .detach();
