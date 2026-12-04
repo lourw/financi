@@ -1,8 +1,18 @@
-//! The Dashboard dock (3.100): the 2×2 grid of resizable, movable panels.
+//! The Dashboard dock (3.100): a scrolling stack of rows of resizable,
+//! movable panels.
 //!
 //! The page body below the pinned filter row is a [`DockArea`] (gpui-base's
 //! dock) holding the four panels — chart, monthly bars, summary, table —
-//! in a 2×2 split by default. This module supplies the *skin* (the
+//! in a 2×2 split by default: two rows of two, each row a horizontal
+//! split (3.102). The area sits in a vertical scroller and is as tall as
+//! the rows — the scroll content is [`DashboardState::dock_row_heights`]
+//! summed — so a divider between rows resizes *that row* and grows the
+//! page instead of the next row: base's split drag still conserves the
+//! total, and [`apply_row_resize`] folds every such drag back into "only
+//! the dragged row moved", clamped at the row's tallest panel. One
+//! `DockArea` per row was the other candidate, and loses: panels drag,
+//! tab and drop across rows (3.102 T2), and base's drag machinery only
+//! works inside its own area. This module supplies the *skin* (the
 //! [`DockAreaRenderer`] / [`TabGroupRenderer`] pair the dock paints itself
 //! from), the default layout, and the min-size clamp.
 //!
@@ -28,13 +38,14 @@
 //!   floor is its own 100 px — re-applied by [`clamp_min_sizes`] whenever
 //!   the layout settles.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::base::dock::{
-    DockArea, DockAreaRenderer, DockLayout, DockPlacement, DragPanel, DropIndicator, NodeId,
-    PaneNode, PaneRef, TabGroupContext, TabGroupRenderer,
+    DockArea, DockAreaRenderer, DockLayout, DockPlacement, DragPanel, DropIndicator, InsertTarget,
+    NodeId, PaneNode, PaneRef, PanelId, TabGroupContext, TabGroupRenderer,
 };
-use gpui_kit::base::{ResizeHandleContext, ResizeHandleState};
+use gpui_kit::base::{Placement, ResizeHandleContext, ResizeHandleState};
 use gpui_kit::component::theme::ActiveTheme as _;
 
 use super::panels::DashboardPanels;
@@ -50,6 +61,12 @@ pub(in crate::ui) const DIVIDER_W: Pixels = px(2.);
 /// The size of the drag preview a title/tab drag carries.
 const DRAG_PREVIEW_W: Pixels = px(200.);
 const DRAG_PREVIEW_H: Pixels = px(44.);
+/// 020 AC3: the most panels (tab groups) one row holds; an edge drop
+/// that would add a fourth is refused with no indicator.
+pub(in crate::ui) const MAX_ROW_PANELS: usize = 3;
+/// 020 AC3: the height of the "Drop here for a new row" zone pinned to
+/// the bottom of the dock while a panel is being dragged.
+pub(in crate::ui) const NEW_ROW_DROP_H: Pixels = px(56.);
 
 /// The minimum size of one panel, by [`Panel::panel_name`] — the floor the
 /// dividers stop at (spec 3.100: 240×160, the table 320×200 so its four
@@ -100,11 +117,24 @@ pub(in crate::ui::dashboard) fn default_layout(panels: &DashboardPanels) -> Dock
 pub(in crate::ui) struct DashboardDock {
     /// Read for the chart title's month (the dock paints titles).
     state: WeakEntity<DashboardState>,
+    /// Set while the pointer owns a row divider (the rows split's
+    /// handle); taken by the deferred [`apply_row_resize`] when the
+    /// drag's `LayoutChanged` lands, which is what tells a row drag
+    /// (fold it) from an authoritative edit (adopt it). 3.102.
+    row_dragging: Cell<bool>,
 }
 
 impl DashboardDock {
     pub(in crate::ui) fn new(state: WeakEntity<DashboardState>) -> Self {
-        Self { state }
+        Self {
+            state,
+            row_dragging: Cell::new(false),
+        }
+    }
+
+    /// Take (and clear) the row-divider drag latch (3.102).
+    pub(in crate::ui) fn take_row_drag(&self) -> bool {
+        self.row_dragging.take()
     }
 }
 
@@ -112,6 +142,7 @@ impl DockAreaRenderer for DashboardDock {
     fn tab_group_renderer(&self) -> Rc<dyn TabGroupRenderer> {
         Rc::new(DashboardTabGroup {
             state: self.state.clone(),
+            row_count: Cell::new(1),
         })
     }
 
@@ -121,6 +152,14 @@ impl DockAreaRenderer for DashboardDock {
         _window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
+        // 3.102: latch a live drag on the rows split — the axis the
+        // row stack divides along. The deferred fold reads it to tell
+        // a divider drag (whose conserved sizes must be folded back
+        // into "only the dragged row moved") from an authoritative
+        // edit like a move or a restore.
+        if matches!(handle.axis(), Axis::Vertical) && handle.is_active() {
+            self.row_dragging.set(true);
+        }
         // Base's band is transparent and carries only the drag; the line in
         // `border` shows while the pointer is on it or a drag is running.
         let (border, active) = {
@@ -144,6 +183,12 @@ impl DockAreaRenderer for DashboardDock {
 pub(in crate::ui) struct DashboardTabGroup {
     /// Read for the chart title's month.
     state: WeakEntity<DashboardState>,
+    /// The row fill (panels in the row of the group whose
+    /// `content_frame` rendered last). The base calls `content_frame`
+    /// then `render_drop_indicator` back to back in one group's render,
+    /// so the indicator renderer learns its group's row there (020
+    /// AC3's row-cap check needs it).
+    row_count: Cell<usize>,
 }
 
 impl TabGroupRenderer for DashboardTabGroup {
@@ -187,12 +232,28 @@ impl TabGroupRenderer for DashboardTabGroup {
             let theme = cx.theme();
             (theme.border, theme.radius)
         };
+        // 020 AC3: remember this group's row fill for the indicator
+        // renderer (the base calls `render_drop_indicator` right after
+        // this, in the same group's render), and refuse an edge drop
+        // that would add a panel to an already-full row. `can_drop`
+        // gates the drop the base hangs on this frame; the indicator
+        // itself is suppressed in [`Self::render_drop_indicator`] — the
+        // base computes it regardless.
+        let node = group.node();
+        self.row_count.set(row_group_count(&self.state, node, cx));
+        let state = self.state.clone();
         // The top corners stay square (the title row above carries them).
         div()
-            .id(("dock-group-content", group.node().as_u64()))
+            .id(("dock-group-content", node.as_u64()))
             .border_1()
             .border_color(border)
             .rounded_b(radius)
+            .can_drop(move |payload, _window, cx| {
+                // Only panel drops split rows; anything else is the base's.
+                payload
+                    .downcast_ref::<DragPanel>()
+                    .is_none_or(|_| row_group_count(&state, node, cx) < MAX_ROW_PANELS)
+            })
     }
 
     fn render_tab_bar(
@@ -381,6 +442,16 @@ impl TabGroupRenderer for DashboardTabGroup {
         _window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
+        // 020 AC3: a Left/Right placement adds a panel to the group's row;
+        // a full row offers nothing. The base computes the indicator no
+        // matter what — `can_drop` stops the drop, this hides the hint.
+        if matches!(
+            indicator.placement(),
+            Some(Placement::Left | Placement::Right)
+        ) && self.row_count.get() >= MAX_ROW_PANELS
+        {
+            return None;
+        }
         let to = indicator.to();
         let color = cx.theme().list_active.opacity(0.35);
         Some(
@@ -425,6 +496,121 @@ impl Render for DockDragPreview {
             .debug_selector(|| "dashboard:drag-preview".into())
             .child(self.title.clone())
     }
+}
+
+/// 020 AC3: the number of tab-group slots in the row (the nearest
+/// horizontal-split ancestor) that holds `node` — 1 when the group is
+/// alone in its row. Read through the page's dock handle so the skin's
+/// `can_drop` predicate and indicator renderer can reach the layout.
+fn row_group_count(state: &WeakEntity<DashboardState>, node: NodeId, cx: &App) -> usize {
+    state
+        .read_with(cx, |s, _| {
+            let Some(dock) = s.dock.as_ref() else {
+                return 1;
+            };
+            match dock.read(cx).layout(DockPlacement::Center) {
+                Some(tree) => row_of_h_split(tree.root(), node, None, 1)
+                    .map(|(_, n)| n)
+                    .unwrap_or(1),
+                None => 1,
+            }
+        })
+        .unwrap_or(1)
+}
+
+/// Descend from `node` looking for the group `target`, carrying the id
+/// and child count of the nearest horizontal-split ancestor: a group's
+/// row is that split, and a row holds [`MAX_ROW_PANELS`] at most.
+fn row_of_h_split(
+    node: &PaneNode,
+    target: NodeId,
+    h: Option<NodeId>,
+    n: usize,
+) -> Option<(Option<NodeId>, usize)> {
+    if node.id() == target {
+        return Some((h, n));
+    }
+    if let PaneRef::Split { axis, children, .. } = node.kind() {
+        let (h, n) = if matches!(axis, Axis::Horizontal) {
+            (Some(node.id()), children.len())
+        } else {
+            (h, n)
+        };
+        for child in children {
+            if let Some(found) = row_of_h_split(child, target, h, n) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// 020 AC3: drop the dragged panel into a new row of one below the last:
+/// a `Bottom` split of the row stack's last child.
+pub(in crate::ui) fn drop_to_new_row(
+    dock: &Entity<DockArea>,
+    panel: PanelId,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let node = {
+        let area = dock.read(cx);
+        let Some(tree) = area.layout(DockPlacement::Center) else {
+            return;
+        };
+        match tree.root().kind() {
+            PaneRef::Split {
+                axis: Axis::Vertical,
+                children,
+                ..
+            } => children.last().map(|c| c.id()),
+            _ => Some(tree.root().id()),
+        }
+    };
+    let Some(node) = node else { return };
+    dock.update(cx, |area, cx| {
+        area.move_panel(
+            panel,
+            InsertTarget::Split {
+                node,
+                placement: Placement::Bottom,
+                size: None,
+            },
+            window,
+            cx,
+        );
+    });
+}
+
+/// 020 AC3: a row whose last panel leaves disappears — when the stack
+/// holds fewer rows than the saved heights (a move emptied one and
+/// base's normalize collapsed it away), drop the leftover heights with
+/// it. Called deferred on every layout edit, before the fold.
+pub(in crate::ui) fn prune_row_heights(
+    area: &Entity<DockArea>,
+    page: &WeakEntity<DashboardState>,
+    cx: &mut App,
+) {
+    let rows = {
+        let a = area.read(cx);
+        let Some(tree) = a.layout(DockPlacement::Center) else {
+            return;
+        };
+        match tree.root().kind() {
+            PaneRef::Split {
+                axis: Axis::Vertical,
+                children,
+                ..
+            } => children.len(),
+            _ => 1,
+        }
+    };
+    let _ = page.update(cx, |s, cx| {
+        if s.dock_row_heights.len() > rows {
+            s.dock_row_heights.truncate(rows);
+            cx.notify();
+        }
+    });
 }
 
 /// The minimum a node's subtree needs along `axis` — a tab group needs its
@@ -509,6 +695,103 @@ pub(in crate::ui) fn clamp_min_sizes(area: &Entity<DockArea>, window: &mut Windo
     }
     for (node, sizes) in plans {
         area.update(cx, |a, cx| a.set_split_sizes(node, sizes, window, cx));
+    }
+}
+
+/// Fold a row-divider drag into "only the dragged row moved" (3.102 AC2).
+///
+/// Base's divider drag conserves the split's total: dragging the divider
+/// between two rows takes height from the row below. The page instead
+/// grows and shrinks — [`DashboardState::dock_row_heights`] drives the
+/// scroller's content height — so after every layout edit the row split's
+/// measured sizes are compared with the saved heights. While the skin
+/// reports a live drag on the row divider, each difference moves the
+/// dragged row only (clamped at its tallest panel's minimum); the rows
+/// below keep their saved heights. Every other edit — a panel move, a
+/// restored layout — is authoritative, and its sizes are adopted as
+/// they are. Called deferred, like [`clamp_min_sizes`], and before it.
+pub(in crate::ui) fn apply_row_resize(
+    area: &Entity<DockArea>,
+    page: &WeakEntity<DashboardState>,
+    dragged: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (node, cur, mins) = {
+        let a = area.read(cx);
+        let Some(tree) = a.layout(DockPlacement::Center) else {
+            return;
+        };
+        let root = tree.root();
+        let PaneRef::Split {
+            axis,
+            children,
+            sizes,
+        } = root.kind()
+        else {
+            return;
+        };
+        // Only the row stack — and only once base has measured it;
+        // unmeasured slots are the flex halves, nothing to fold yet.
+        if !matches!(axis, Axis::Vertical) || sizes.iter().any(|s| s.is_none()) {
+            return;
+        }
+        let cur: Vec<Pixels> = sizes.iter().map(|s| s.unwrap_or_default()).collect();
+        let mins: Vec<Pixels> = children
+            .iter()
+            .map(|c| subtree_min(c, Axis::Vertical, a, cx))
+            .collect();
+        (root.id(), cur, mins)
+    };
+    let saved: Vec<Pixels> = page
+        .read_with(cx, |s, _| s.dock_row_heights.clone())
+        .unwrap_or_default();
+    let next: Vec<Pixels> = if dragged && saved.len() == cur.len() {
+        let mut next = saved.clone();
+        fold_row_drag(&mut next, &cur, &mins);
+        next
+    } else if dragged {
+        // The first row drag: the rows were still the flex default of
+        // equal viewport halves — take those as the baseline the drag
+        // moved from (the split's own sizes already carry the drag).
+        let viewport = page
+            .read_with(cx, |s, _| s.dock_scroll.bounds().size.height)
+            .unwrap_or_default();
+        let mut base: Vec<Pixels> = vec![viewport / cur.len() as f32; cur.len()];
+        fold_row_drag(&mut base, &cur, &mins);
+        base
+    } else {
+        cur
+    };
+    if next == saved {
+        return;
+    }
+    let _ = page.update(cx, |s, cx| {
+        s.dock_row_heights = next.clone();
+        cx.notify();
+    });
+    // Make the split describe the rows the user set rather than base's
+    // conserved version; the page height follows their sum.
+    area.update(cx, |a, cx| a.set_split_sizes(node, next, window, cx));
+}
+
+/// Move each measured difference onto the row above its divider: the
+/// conserved drag changed that row and took the same from the row
+/// below, so the dragged row absorbs the delta (never below its
+/// minimum) and the row below keeps its saved height — the page grows
+/// or shrinks instead. Rows are few; a linear scan is the whole cost.
+fn fold_row_drag(saved: &mut [Pixels], cur: &[Pixels], mins: &[Pixels]) {
+    let mut i = 0;
+    while i + 1 < cur.len() {
+        let d = cur[i] - saved[i];
+        if d.abs() > px(0.5) {
+            saved[i] = (saved[i] + d).max(mins[i]);
+            // The slot below is the drag's other half; its saved
+            // height stands, so it is not read as a second drag.
+            i += 2;
+        } else {
+            i += 1;
+        }
     }
 }
 

@@ -4,7 +4,10 @@
 
 use std::rc::Rc;
 
-use super::dock::{DOCK_GUTTER, DashboardDock, clamp_min_sizes, default_layout};
+use super::dock::{
+    DOCK_GUTTER, DashboardDock, NEW_ROW_DROP_H, apply_row_resize, clamp_min_sizes, default_layout,
+    drop_to_new_row, prune_row_heights,
+};
 use super::dock_layout::{LAYOUT_VERSION, register_dock_panels};
 use super::panels::DashboardPanels;
 use super::*;
@@ -12,7 +15,7 @@ use crate::ui::dashboard_filters::{
     FILTER_DATE_MIN_W, FILTER_DATE_RANGE_W, FILTER_DATE_W, FILTER_SEARCH_MIN_W,
 };
 use crate::ui::page::Cancel;
-use gpui_kit::base::dock::{DockArea, DockEvent};
+use gpui_kit::base::dock::{DockArea, DockAreaRenderer, DockEvent, DragPanel};
 
 impl DashboardState {
     /// The whole page body (3.97): the filter row, the chips and the
@@ -234,9 +237,12 @@ impl DashboardState {
                     // drag.
                     if self.dock.is_none() {
                         let weak = cx.entity().downgrade();
+                        // The skin's row-drag latch rides the
+                        // subscription below (3.102).
+                        let skin = Rc::new(DashboardDock::new(weak));
                         let dock = cx.new(|cx| {
                             DockArea::new("dashboard-dock", Some(LAYOUT_VERSION), window, cx)
-                                .with_renderer(Rc::new(DashboardDock::new(weak)))
+                                .with_renderer(Rc::clone(&skin) as Rc<dyn DockAreaRenderer>)
                         });
                         let page = cx.entity().downgrade();
                         let sub = cx.subscribe_in(
@@ -248,6 +254,35 @@ impl DashboardState {
                                   window: &mut Window,
                                   cx| {
                                 if matches!(ev, DockEvent::LayoutChanged) {
+                                    // 020 AC3: prune the saved row
+                                    // heights first — an edit that
+                                    // emptied a row takes its saved
+                                    // height with it, and the fold
+                                    // below must read the shortened
+                                    // list.
+                                    let prune_area = area.clone();
+                                    let prune_page = page.clone();
+                                    window.defer(cx, move |_window, cx| {
+                                        prune_row_heights(&prune_area, &prune_page, cx);
+                                    });
+                                    // 3.102: fold a row-divider drag
+                                    // first — it rewrites the split
+                                    // sizes the clamp and the save
+                                    // read, and grows the page. The
+                                    // skin's latch says whether this
+                                    // edit was that drag.
+                                    let fold_area = area.clone();
+                                    let fold_page = page.clone();
+                                    let skin = skin.clone();
+                                    window.defer(cx, move |window, cx| {
+                                        apply_row_resize(
+                                            &fold_area,
+                                            &fold_page,
+                                            skin.take_row_drag(),
+                                            window,
+                                            cx,
+                                        );
+                                    });
                                     // Deferred: the clamp must not re-enter
                                     // the dock mid-edit (this event *is* the
                                     // edit settling).
@@ -283,23 +318,105 @@ impl DashboardState {
                         self.start_layout_restore(window, cx);
                     }
                     let dock = self.dock.clone().expect("just created");
-                    // No `w_full()`: with the negative side margins an
-                    // auto-width stretched child grows 12 px past the page's
-                    // content box, which is exactly the half-ring on each
-                    // side. `w_full()` would pin the old width and lose the
-                    // right-hand half.
+                    // 020 AC3: the new-row drop zone's handle on the
+                    // dock (the `dock` element itself moves below).
+                    let drop_dock = dock.clone();
+                    let (list_active, border, radius) = {
+                        let theme = cx.theme();
+                        (theme.list_active, theme.border, theme.radius)
+                    };
+                    // 3.102: the rows scroll as a page. The scroll content
+                    // is as tall as the row stack — the saved row heights
+                    // once a divider drag has settled them, the flex halves
+                    // of the viewport until then — so growing a row grows
+                    // the page, and the filter row above never moves. The
+                    // 12 px gutters: the negative margins live on the
+                    // scroller, so the groups' 6 px rings bleed with the
+                    // viewport into the page's 16 px padding (as before)
+                    // and the content never overflows sideways.
+                    let rows_h = if self.dock_row_heights.is_empty() {
+                        None
+                    } else {
+                        Some(self.dock_row_heights.iter().fold(px(0.), |sum, h| sum + *h))
+                    };
                     div()
                         .min_w_0()
                         .flex_1()
                         .min_h_0()
-                        // 12 px gutters: each group frame adds a 6 px
-                        // ring, so the dock pulls itself back by half a
-                        // gutter to keep the page's 16 px padding at the
-                        // window edge.
+                        .relative()
                         .ml(-DOCK_GUTTER)
                         .mr(-DOCK_GUTTER)
                         .mb(-DOCK_GUTTER)
-                        .child(dock)
+                        .child(
+                            div()
+                                .id("dashboard:dock-scroller")
+                                .size_full()
+                                .overflow_y_scroll()
+                                .restrict_scroll_to_axis()
+                                .track_scroll(&self.dock_scroll)
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .when_some(rows_h, |d, h| d.h(h))
+                                        .when(rows_h.is_none(), |d| d.h_full())
+                                        .child(dock),
+                                ),
+                        )
+                        // The always-on bar (ui-conventions, *Scrolling and
+                        // overflow*): it overlays the scroller's right edge
+                        // once the rows have settled heights; gpui-base's
+                        // `Scrollbar` paints its thumb only while the
+                        // content overflows, so the bar shows exactly when
+                        // the page does.
+                        .when(rows_h.is_some(), |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .right_0()
+                                    .top_0()
+                                    .bottom_0()
+                                    .w(px(SCROLLBAR_GUTTER))
+                                    .id("dashboard:vscrollbar")
+                                    .debug_selector(|| "dashboard:vscrollbar".into())
+                                    .child(
+                                        Scrollbar::vertical(&self.dock_scroll)
+                                            .viewport_from_layout(),
+                                    ),
+                            )
+                        })
+                        // 020 AC3: while a panel is being dragged, a
+                        // "Drop here for a new row" zone pinned to the
+                        // bottom of the dock; releasing over it inserts
+                        // the panel as a new row of one below the last.
+                        // It exists only for the drag — the window
+                        // refreshes on drag start and end, so the zone
+                        // appears and goes with the drag itself.
+                        .when(cx.has_active_drag(), move |d| {
+                            d.child(
+                                div()
+                                    .id("dashboard:new-row-drop")
+                                    .debug_selector(|| "dashboard:new-row-drop".into())
+                                    .absolute()
+                                    .left_0()
+                                    .right_0()
+                                    .bottom_0()
+                                    .h(NEW_ROW_DROP_H)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_b(radius)
+                                    .bg(list_active.opacity(0.2))
+                                    .border_t_1()
+                                    .border_color(border)
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .overflow_hidden()
+                                    .child("Drop here for a new row")
+                                    .on_drop(move |drag: &DragPanel, window, cx| {
+                                        drop_to_new_row(&drop_dock, drag.panel(), window, cx);
+                                    }),
+                            )
+                        })
                         .into_any_element()
                 }
             })

@@ -1,0 +1,315 @@
+{
+  "version": 1,
+  "id": 20,
+  "slug": "let-the-dashboard-scroll-as-rows-of-pane",
+  "title": "Let the dashboard scroll as rows of panels",
+  "kind": "feat",
+  "scope": "dashboard",
+  "priority": 2,
+  "status": "merged",
+  "park_reason": "",
+  "base": "e175c216396251882b82899a6b1d895d814d4be2",
+  "created": 1795850319.642318,
+  "updated": 1796375300.7545326,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Lay the dock out as a vertically scrolling stack of rows",
+      "covers": "AC1,AC2,AC5",
+      "deps": "",
+      "status": "dropped",
+      "note": "Replaced by T4 (tip + 017 T4 clock pin: full suite was deterministically red from pre-existing date rot, so this task could never gate green) + T5 (same scope: fmt/gate/commit the verified WIP).",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Move panels between rows and create rows by dropping",
+      "covers": "AC3",
+      "deps": "T5",
+      "status": "verified",
+      "sha": "97bae5247c8868b74198bc86fee7d35c38ddd6c0",
+      "note": "AC3 done — edge drops cap rows at 3 (no indicator when full), new-row drop zone creates a row, emptied rows vanish with their saved height; gate PASS (fmt, lint, tests).",
+      "fixes": 2
+    },
+    {
+      "n": 3,
+      "title": "Persist rows, migrate the old 2x2 layout, update docs",
+      "covers": "AC4,AC6",
+      "deps": "T2",
+      "status": "verified",
+      "sha": "624fe9dbdbaddba549c286ed47322150fc1d3510",
+      "note": "LAYOUT_VERSION=2 row format with v1→rows conversion; rows/heights/panels survive restart, Reset flexes defaults back; gate PASS.",
+      "fixes": 0
+    },
+    {
+      "n": 4,
+      "title": "Bring the factory tip and the 017 T4 test-clock pin into this branch",
+      "covers": "",
+      "deps": "",
+      "status": "verified",
+      "sha": "87196e3d8dcb931451e2fee267b7487966854bf6",
+      "note": "Base tip 421b641; pin landed as f8a1ea5 (017-only narrow-write hunks dropped); full gate green, dock tests pass, WIP restored uncommitted.",
+      "fixes": 0
+    },
+    {
+      "n": 5,
+      "title": "Format, gate and commit the scrolling row-stack WIP",
+      "covers": "AC1,AC2,AC5",
+      "deps": "T4",
+      "status": "verified",
+      "sha": "537896898b58d93fd9a4ef9050f053a73dcc0f20",
+      "note": "WIP was already committed in 87196e3d (T4 swept it in); verified intact — focused dock tests PASS and full gate PASS (format/lint/test) with 0 changed lines; no new commit needed.",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 18,
+    "cost_usd": 0,
+    "secs": 59381.416245186,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1795850319.643563,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1795850319.6852283,
+      "kind": "doc",
+      "msg": "imported plan (3 tasks)"
+    },
+    {
+      "ts": 1795850319.6877716,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1795996232.5567677,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1796014055.385725,
+      "kind": "status",
+      "msg": "ready (manual)"
+    },
+    {
+      "ts": 1796317739.910993,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1796325274.7724214,
+      "task": 1,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796330486.7608738,
+      "task": 1,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796337943.6378644,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796337973.9066892,
+      "task": 1,
+      "kind": "task",
+      "msg": "blocked: builder blocked: Implementation and both AC tests pass; gate red only on 35 pre-existing date-rot failures that fail byte-identically at clean HEAD and at merge-base 269a206 (fix is landing on item 017's branch) — re-gate T1 unchanged after it lands."
+    },
+    {
+      "ts": 1796339173.1054406,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796339182.2101488,
+      "task": 1,
+      "kind": "task",
+      "msg": "todo: Rescoped: WIP verified green 2026-12-03 (crate compiles; all 15 dock tests pass incl. both AC tests). Task is now verify-fmt-gate-commit only. Gate green needs 017 clock pin (item now requires 017)."
+    },
+    {
+      "ts": 1796339274.8986535,
+      "kind": "item",
+      "msg": "rescoped: T1's code is done and all dock tests pass — it only failed on exploration budget and the pre-existing date-rot gate, so T1 is now a verify-and-commit task and the item requires 017's clock pin to make the gate reachable."
+    },
+    {
+      "ts": 1796339892.8665712,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796339901.982971,
+      "task": 1,
+      "kind": "task",
+      "msg": "blocked: builder blocked: Gate fails only on pre-existing import-timeout date rot — item 017's T4 clock pin (98a3584c) hasn't landed into this branch; dock tests (15/15 incl. both ACs) and fmt/lint pass; WIP left uncommitted per packet STOP rule."
+    },
+    {
+      "ts": 1796341771.8743992,
+      "task": 4,
+      "kind": "task",
+      "msg": "added: Bring the factory tip and the 017 T4 test-clock pin into this branch"
+    },
+    {
+      "ts": 1796341797.9729028,
+      "task": 5,
+      "kind": "task",
+      "msg": "added: Format, gate and commit the scrolling row-stack WIP"
+    },
+    {
+      "ts": 1796341805.246353,
+      "task": 1,
+      "kind": "task",
+      "msg": "dropped: Replaced by T4 (tip + 017 T4 clock pin: full suite was deterministically red from pre-existing date rot, so this task could never gate green) + T5 (same scope: fmt/gate/commit the verified WIP)."
+    },
+    {
+      "ts": 1796341830.1366901,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796341850.7259116,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796341897.7266457,
+      "kind": "item",
+      "msg": "rescoped: T1 could never gate green because the branch lacks 017's unmerged clock pin (35 deterministic date-rot failures); replanned as a cherry-pick-the-pin prep task plus a slim commit task, with T2/T3 repointed and all ACs still covered."
+    },
+    {
+      "ts": 1796344212.0084043,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796344280.8836164,
+      "task": 4,
+      "kind": "commit",
+      "msg": "87196e3d 5 files changed, 380 insertions(+), 16 deletions(-)"
+    },
+    {
+      "ts": 1796345387.3562868,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796345410.2485914,
+      "task": 4,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796346117.200628,
+      "task": 5,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796346148.875299,
+      "task": 5,
+      "kind": "commit",
+      "msg": "53789689"
+    },
+    {
+      "ts": 1796346913.8576715,
+      "task": 5,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796346922.8042302,
+      "task": 5,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796356115.5854485,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796364127.4311714,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796368913.716157,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796368922.244043,
+      "task": 2,
+      "kind": "commit",
+      "msg": "97bae524 4 files changed, 478 insertions(+), 7 deletions(-)"
+    },
+    {
+      "ts": 1796369886.0856829,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796369900.8368607,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796374634.2699296,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796374642.3539624,
+      "task": 3,
+      "kind": "commit",
+      "msg": "624fe9db 3 files changed, 551 insertions(+), 80 deletions(-)"
+    },
+    {
+      "ts": 1796375122.223165,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796375142.1926591,
+      "task": 3,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796375142.195306,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796375294.160559,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1796375300.7557611,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

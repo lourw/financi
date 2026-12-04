@@ -1,42 +1,58 @@
-//! The dashboard dock's saved layout (3.101): store what the user made
-//! of the 2×2, restore it at launch, and put the default back on demand.
+//! The dashboard dock's saved layout (3.101, 020): store what the user
+//! made of the rows, restore it at launch, and put the default back on
+//! demand.
 //!
 //! The arrangement lives in the `settings` table under
-//! [`DASHBOARD_LAYOUT`] as the JSON [`DockArea::dump`] produces, whose
-//! `version` field carries [`LAYOUT_VERSION`]. The page owns the timing:
-//! the dock's `DockEvent::LayoutChanged` subscription calls
-//! [`DashboardState::schedule_layout_save`] (a 500 ms debounce, the 3.56
-//! search pattern — one task field, latest wins), and the dock's first
-//! paint calls [`DashboardState::start_layout_restore`], which reads the
-//! stored JSON through the worker and loads it before the page ever
-//! blocks on it.
+//! [`DASHBOARD_LAYOUT`] as the JSON [`encode_layout`] produces:
+//! `{version: LAYOUT_VERSION, rows: [{height, panels, sizes}]}` — one
+//! entry per row, `height` its measured height (`null` while the rows
+//! still flex to the viewport), `panels` its groups left to right (a
+//! lone panel is its name; a tab group is a `{tabs: [names], active}`
+//! object), and `sizes` the row's split slot widths (`null` when the
+//! row is a single group). `decode_layout` turns that back into the
+//! gpui-base tree `DockArea::load` takes; the row heights ride in as
+//! the stack's slot sizes, which the deferred `apply_row_resize` fold
+//! adopts into `dock_row_heights`. The page owns the timing: the
+//! dock's `DockEvent::LayoutChanged` subscription calls
+//! [`DashboardState::schedule_layout_save`] (a 500 ms debounce, the
+//! 3.56 search pattern — one task field, latest wins), and the dock's
+//! first paint calls [`DashboardState::start_layout_restore`], which
+//! reads the stored JSON through the worker and loads it before the
+//! page ever blocks on it.
 //!
-//! A stored layout is *usable* only if it parses, carries the current
+//! A stored layout is *usable* only if it parses, carries a readable
 //! version, and names exactly the four panels — gpui-base's `load`
 //! turns an unknown name into an invisible placeholder, so a layout
 //! from a future build (or hand-edited) is rejected whole and the
-//! default 2×2 shown instead, once, on stderr.
+//! default two rows shown instead, once, on stderr. Version 1 — the
+//! pre-020 2×2 tree dump — is the exception that converts: its
+//! vertical split already *is* the row stack, so the tree is kept and
+//! only its row sizes are zeroed, flexing the rows again.
 //!
-//! `dump` resolves every slot to concrete pixels, so a save always
-//! writes what is on screen; a restore's own `load` and the start-up
-//! `set_center(default)` emit `LayoutChanged` too, which is why saves
-//! stay gated until the restore read has resolved.
+//! Saves resolve every height from `dock_row_heights` (the scroller's
+//! truth), so what lands in the database is what is on screen; a
+//! restore's own `load` and the start-up `set_center(default)` emit
+//! `LayoutChanged` too, which is why saves stay gated until the
+//! restore read has resolved.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::base::dock::{
-    DockArea, DockAreaState, PanelBuildContext, PanelState, PanelView, register_panel,
+    DockArea, DockAreaState, DockPlacement, PaneNode, PaneRef, PanelBuildContext, PanelInfo,
+    PanelState, PanelView, register_panel,
 };
 
 use super::dock::default_layout;
 use super::panels::DashboardPanels;
 use super::*;
 
-/// The layout schema version written into every stored layout. Bump it
-/// when the panel set or the default tree changes shape: stored layouts
-/// carrying any other version fall back to the default (3.101).
-pub(in crate::ui) const LAYOUT_VERSION: usize = 1;
+/// The layout schema version written into every stored layout: the row
+/// format (020). Bump it when the panel set or the row model changes
+/// shape: stored layouts carrying an unreadable version fall back to
+/// the default (3.101). Version 1 — the pre-020 2×2 tree — is decoded
+/// by conversion, not rejection.
+pub(in crate::ui) const LAYOUT_VERSION: usize = 2;
 
 /// The four panels a usable stored layout must name exactly once — the
 /// [`Panel::panel_name`](gpui_kit::base::dock::Panel::panel_name)s of
@@ -52,26 +68,221 @@ const CONTAINER_NAMES: [&str; 2] = ["StackPanel", "TabPanel"];
 /// drag emits an event per settle; one write should follow the drag.
 pub(in crate::ui) const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);
 
-/// Serialize the live dock. `dump` never fails; serialization can only
-/// fail on a non-UTF-8 panel name, in which case there is nothing
-/// worth storing.
-pub(in crate::ui) fn encode_layout(dock: &DockArea, cx: &App) -> Option<String> {
-    serde_json::to_string(&dock.dump(cx)).ok()
+/// Serialize the live dock into the stored row format. `row_heights`
+/// is the page's `dock_row_heights` — the scroller's truth, empty while
+/// the rows still flex — so a save always writes what is on screen.
+/// Serialization can only fail on a non-UTF-8 panel name, in which
+/// case there is nothing worth storing.
+pub(in crate::ui) fn encode_layout(
+    dock: &DockArea,
+    row_heights: &[Pixels],
+    cx: &App,
+) -> Option<String> {
+    let tree = dock.layout(DockPlacement::Center)?;
+    let root = tree.root();
+    let rows = match root.kind() {
+        PaneRef::Split {
+            axis: Axis::Vertical,
+            children,
+            ..
+        } => children
+            .iter()
+            .enumerate()
+            .map(|(ix, row)| encode_row(row, row_heights.get(ix).copied(), dock, cx))
+            .collect::<Vec<_>>(),
+        // A dock the row stack collapsed (every panel in one group):
+        // a single flex row.
+        _ => vec![encode_row(root, row_heights.first().copied(), dock, cx)],
+    };
+    serde_json::to_string(&serde_json::json!({ "version": LAYOUT_VERSION, "rows": rows })).ok()
+}
+
+/// One row: its groups and slot widths, plus the saved height. A row
+/// is normally a horizontal split of tab groups; a content-edge drop
+/// can nest another split inside, and its leaves flatten into the
+/// row — the stored model is rows, not 2-D nests.
+fn encode_row(
+    node: &PaneNode,
+    height: Option<Pixels>,
+    area: &DockArea,
+    cx: &App,
+) -> serde_json::Value {
+    let split = matches!(node.kind(), PaneRef::Split { .. });
+    let mut panels = Vec::new();
+    let mut widths = Vec::new();
+    encode_groups(node, None, area, cx, &mut panels, &mut widths);
+    serde_json::json!({
+        "height": height.map(f32::from),
+        "panels": panels,
+        // A row of one group has no split of its own.
+        "sizes": if split { serde_json::Value::Array(widths) } else { serde_json::Value::Null },
+    })
+}
+
+/// The group entries `node` expands to, with each group's split slot
+/// width alongside (a nested split contributes its own inner widths,
+/// so `panels` and `widths` stay parallel).
+fn encode_groups(
+    node: &PaneNode,
+    slot: Option<f32>,
+    area: &DockArea,
+    cx: &App,
+    panels: &mut Vec<serde_json::Value>,
+    widths: &mut Vec<serde_json::Value>,
+) {
+    match node.kind() {
+        PaneRef::Tabs {
+            panels: members,
+            active_ix,
+        } => {
+            let names = members
+                .iter()
+                .filter_map(|p| area.panel(*p).map(|v| v.panel_name(cx).to_string()))
+                .collect::<Vec<_>>();
+            if names.len() == 1 {
+                panels.push(serde_json::json!(names[0]));
+            } else {
+                panels.push(serde_json::json!({ "tabs": names, "active": active_ix }));
+            }
+            widths.push(slot.map_or(serde_json::Value::Null, |s| s.into()));
+        }
+        PaneRef::Split {
+            children, sizes, ..
+        } => {
+            for (ix, child) in children.iter().enumerate() {
+                let inner = sizes.get(ix).copied().flatten().map(f32::from);
+                encode_groups(child, inner, area, cx, panels, widths);
+            }
+        }
+    }
 }
 
 /// Parse a stored layout, rejecting everything the dock should not try
-/// to load: bad JSON, another version, or a tree whose panel leaves are
-/// not exactly the four current panels (unknown, missing or duplicated
-/// names — a layout a Reset or a future build cannot be trusted with).
+/// to load: bad JSON, an unreadable version, or a layout whose panels
+/// are not exactly the four current panels (unknown, missing or
+/// duplicated names — a layout a Reset or a future build cannot be
+/// trusted with). Version 1 is not rejected: the old 2×2 tree converts
+/// into rows — flexed, so the scroller starts from the viewport.
 pub(in crate::ui) fn decode_layout(json: &str) -> Option<DockAreaState> {
-    let state: DockAreaState = serde_json::from_str(json).ok()?;
-    if state.version != Some(LAYOUT_VERSION) {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    let version = value.get("version").and_then(serde_json::Value::as_u64)?;
+    let center = if version == LAYOUT_VERSION as u64 {
+        decode_rows(&value)?
+    } else if version == 1 {
+        decode_version_one(&value)?
+    } else {
+        return None;
+    };
+    let mut names: Vec<&str> = Vec::new();
+    collect_leaf_names(&center, &mut names);
+    names.sort_unstable();
+    (names == PANEL_NAMES).then_some(DockAreaState {
+        version: Some(LAYOUT_VERSION),
+        center,
+        left_dock: None,
+        right_dock: None,
+        bottom_dock: None,
+    })
+}
+
+/// The stored rows, rebuilt as the dock tree: a vertical `StackPanel`
+/// of rows — its slot sizes the saved heights, `null` (or absent)
+/// flexing the row — and each row a horizontal `StackPanel` of tab
+/// groups, or the group alone. `0.0` is gpui-base's own sentinel for
+/// an unmeasured slot.
+fn decode_rows(value: &serde_json::Value) -> Option<PanelState> {
+    let rows = value.get("rows")?.as_array()?;
+    if rows.is_empty() {
         return None;
     }
-    let mut names: Vec<&str> = Vec::new();
-    collect_leaf_names(&state.center, &mut names);
-    names.sort_unstable();
-    (names == PANEL_NAMES).then_some(state)
+    let mut heights = Vec::with_capacity(rows.len());
+    let mut children = Vec::with_capacity(rows.len());
+    for row in rows {
+        let groups = row.get("panels")?.as_array()?;
+        if groups.is_empty() {
+            return None;
+        }
+        heights.push(px(size(row, "height")));
+        let groups = groups
+            .iter()
+            .map(decode_group)
+            .collect::<Option<Vec<_>>>()?;
+        let widths = row.get("sizes").and_then(serde_json::Value::as_array);
+        children.push(if groups.len() == 1 {
+            groups.into_iter().next().expect("one group")
+        } else {
+            let n = groups.len();
+            PanelState {
+                panel_name: "StackPanel".into(),
+                children: groups,
+                info: PanelInfo::stack(
+                    (0..n)
+                        .map(|ix| {
+                            px(widths
+                                .and_then(|w| w.get(ix))
+                                .and_then(serde_json::Value::as_f64)
+                                .map(|v| v as f32)
+                                .unwrap_or(0.))
+                        })
+                        .collect(),
+                    Axis::Horizontal,
+                ),
+            }
+        });
+    }
+    Some(PanelState {
+        panel_name: "StackPanel".into(),
+        children,
+        info: PanelInfo::stack(heights, Axis::Vertical),
+    })
+}
+
+/// One stored group: a bare panel name, or `{tabs: [names], active}`.
+fn decode_group(group: &serde_json::Value) -> Option<PanelState> {
+    let (names, active) = match group {
+        serde_json::Value::String(name) => (vec![name.clone()], 0usize),
+        _ => {
+            let names = group
+                .get("tabs")?
+                .as_array()?
+                .iter()
+                .map(|n| n.as_str().map(str::to_string))
+                .collect::<Option<Vec<_>>>()?;
+            let active = group
+                .get("active")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0) as usize;
+            (names, active)
+        }
+    };
+    if names.is_empty() {
+        return None;
+    }
+    Some(PanelState {
+        panel_name: "TabPanel".into(),
+        children: names.iter().map(|n| PanelState::new(n.as_str())).collect(),
+        info: PanelInfo::tabs(active.min(names.len() - 1)),
+    })
+}
+
+/// Version 1: the 2×2 tree dump 3.101 stored. Its vertical split
+/// already is the row stack, so the tree is kept — the arrangement
+/// converts — and only its row sizes are flexed (the fixed pixels were
+/// measured in a pre-scroller viewport).
+fn decode_version_one(value: &serde_json::Value) -> Option<PanelState> {
+    let mut state: DockAreaState = serde_json::from_value(value.clone()).ok()?;
+    if let PanelInfo::Stack { sizes, axis: 1 } = &mut state.center.info {
+        *sizes = vec![px(0.); sizes.len()];
+    }
+    Some(state.center)
+}
+
+/// A stored pixel size: `null` (and any non-number) is flex, `0.0`.
+fn size(row: &serde_json::Value, key: &str) -> f32 {
+    row.get(key)
+        .and_then(serde_json::Value::as_f64)
+        .map(|v| v as f32)
+        .unwrap_or(0.)
 }
 
 /// The panel-leaf names below `node`, skipping container nodes.
@@ -208,7 +419,7 @@ impl DashboardState {
                         return None;
                     }
                     let dock = this.dock.as_ref()?.read(cx);
-                    encode_layout(dock, cx)
+                    encode_layout(dock, &this.dock_row_heights, cx)
                 })
                 .ok()
                 .flatten();
@@ -233,6 +444,9 @@ impl DashboardState {
         };
         self.layout_restore_gen += 1;
         self.layout_ready = true;
+        // 3.102: the row heights go back to the flex halves too — the
+        // scroller's content height follows.
+        self.dock_row_heights.clear();
         dock.update(cx, |dock, cx| {
             dock.set_center(default_layout(&panels), window, cx);
         });

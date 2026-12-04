@@ -45,6 +45,36 @@ pub(super) fn drag(
     window.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
 }
 
+/// Press at `from` and move to `to` in `steps` increments, but hold the
+/// button: the drag stays live so the test can paint a frame and probe
+/// what the running drag shows (020 T2).
+fn drag_hold(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+    steps: i32,
+) {
+    let mut window = VisualTestContext::from_window(handle, cx);
+    window.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    for i in 1..=steps {
+        let f = i as f32 / steps as f32;
+        let x = f32::from(from.x) + (f32::from(to.x) - f32::from(from.x)) * f;
+        let y = f32::from(from.y) + (f32::from(to.y) - f32::from(from.y)) * f;
+        window.simulate_mouse_move(
+            point(px(x), px(y)),
+            Some(MouseButton::Left),
+            Modifiers::default(),
+        );
+    }
+}
+
+/// Release a held drag at `at`.
+fn release(cx: &mut TestAppContext, handle: AnyWindowHandle, at: Point<Pixels>) {
+    let mut window = VisualTestContext::from_window(handle, cx);
+    window.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+}
+
 /// The default layout: four frames, each titled, and no tab strip —
 /// tabs appear only once two panels share a group.
 #[gpui::test]
@@ -382,6 +412,164 @@ fn dropping_a_title_on_a_panels_right_half_moves_it_there(cx: &mut TestAppContex
     );
 }
 
+/// 3.102 AC2: dragging a row's bottom divider changes only that row's
+/// height — the row below keeps its own (pushed down by the move, so
+/// the page grows), and dragging up stops at the row's tallest panel
+/// minimum instead of eating the next row.
+#[gpui::test]
+fn resizing_a_row_changes_only_its_height(cx: &mut TestAppContext) {
+    let handle = open(cx, 1200., 720.);
+    let chart_before = bounds(cx, handle, "panel:chart");
+    let summary_before = bounds(cx, handle, "panel:summary");
+    let table_before = bounds(cx, handle, "panel:table");
+    // The row divider: the band straddling the two rows' shared edge.
+    let grab = point(
+        px(f32::from(chart_before.origin.x) + 40.),
+        px(f32::from(chart_before.origin.y) + f32::from(chart_before.size.height) - 2.),
+    );
+
+    drag(
+        cx,
+        handle,
+        grab,
+        point(grab.x, px(f32::from(grab.y) + 100.)),
+        8,
+    );
+    settle(cx, handle);
+
+    let chart_after = bounds(cx, handle, "panel:chart");
+    let stacked_after = bounds(cx, handle, "panel:stacked");
+    let summary_after = bounds(cx, handle, "panel:summary");
+    let table_after = bounds(cx, handle, "panel:table");
+    assert!(
+        (f32::from(chart_after.size.height) - (f32::from(chart_before.size.height) + 100.)).abs()
+            < 4.,
+        "the dragged row grew by the drag\nbefore: {chart_before:?}\nafter:  {chart_after:?}"
+    );
+    assert!(
+        (f32::from(stacked_after.size.height) - f32::from(chart_after.size.height)).abs() < 2.,
+        "the whole row grew together\nstacked: {stacked_after:?}"
+    );
+    assert!(
+        (f32::from(summary_after.size.height) - f32::from(summary_before.size.height)).abs() < 2.,
+        "the row below kept its height\nbefore: {summary_before:?}\nafter:  {summary_after:?}"
+    );
+    assert!(
+        (f32::from(table_after.size.height) - f32::from(table_before.size.height)).abs() < 2.,
+        "the row below kept its height\nbefore: {table_before:?}\nafter:  {table_after:?}"
+    );
+    assert!(
+        (f32::from(summary_after.origin.y) - (f32::from(summary_before.origin.y) + 100.)).abs()
+            < 4.,
+        "the row below was pushed down, not squeezed\nbefore: {summary_before:?}\nafter:  {summary_after:?}"
+    );
+
+    // And up: the row stops at its tallest panel's minimum (160 px
+    // plus the 6 px ring), the page shrinking along with it.
+    drag(
+        cx,
+        handle,
+        point(
+            grab.x,
+            px(f32::from(chart_after.origin.y) + f32::from(chart_after.size.height) - 2.),
+        ),
+        point(grab.x, px(f32::from(grab.y) - 600.)),
+        10,
+    );
+    settle(cx, handle);
+    let chart_clamped = bounds(cx, handle, "panel:chart");
+    let floor = f32::from(panel_min("chart").1) + 2. * f32::from(DOCK_GUTTER) - 1.;
+    assert!(
+        f32::from(chart_clamped.size.height) >= floor,
+        "a row never goes under its tallest panel's minimum: {chart_clamped:?}"
+    );
+    let summary_clamped = bounds(cx, handle, "panel:summary");
+    assert!(
+        (f32::from(summary_clamped.size.height) - f32::from(summary_before.size.height)).abs() < 2.,
+        "the row below still kept its height\nbefore: {summary_before:?}\nafter:  {summary_clamped:?}"
+    );
+}
+
+/// 3.102 AC1 + AC5: the body below the pinned filter row is a scrolling
+/// page of rows. Growing a row past the viewport shows the always-on
+/// bar and never moves the filter row; the wheel over the transactions
+/// table still scrolls the table inside its own panel, while the wheel
+/// over the (unscrollable) chart scrolls the page.
+#[gpui::test]
+fn dashboard_rows_scroll_when_taller_than_viewport(cx: &mut TestAppContext) {
+    let (handle, shell) = open_dashboard_for_geometry(cx, 1200., 720.);
+    settle(cx, handle);
+    // The default: two rows of equal height, tiling the viewport.
+    let chart = bounds(cx, handle, "panel:chart");
+    let table = bounds(cx, handle, "panel:table");
+    assert!(
+        (f32::from(chart.size.height) - f32::from(table.size.height)).abs() < 2.,
+        "the two default rows are each half the body\nchart: {chart:?}\ntable: {table:?}"
+    );
+    assert!(
+        !paints(cx, handle, "dashboard:vscrollbar"),
+        "no bar while the rows fit the viewport"
+    );
+    let filters_top = f32::from(bounds(cx, handle, "filters:region").origin.y);
+
+    // Grow the top row 300 px — well past the bottom of the window.
+    let grab = point(
+        px(f32::from(chart.origin.x) + 40.),
+        px(f32::from(chart.origin.y) + f32::from(chart.size.height) - 2.),
+    );
+    drag(
+        cx,
+        handle,
+        grab,
+        point(grab.x, px(f32::from(grab.y) + 300.)),
+        10,
+    );
+    settle(cx, handle);
+
+    assert!(
+        paints(cx, handle, "dashboard:vscrollbar"),
+        "the bar shows while the rows overflow the viewport"
+    );
+    let table_after = bounds(cx, handle, "panel:table");
+    assert!(
+        f32::from(table_after.origin.y) + f32::from(table_after.size.height) > 740.,
+        "the page grew past the window instead of squeezing the row\n{table_after:?}"
+    );
+    assert_eq!(
+        f32::from(bounds(cx, handle, "filters:region").origin.y),
+        filters_top,
+        "the filter row stays pinned while the rows overflow"
+    );
+
+    // The wheel over the transactions table scrolls the table inside
+    // its panel, not the page.
+    let at = viewport_centre(bounds(cx, handle, "panel:table"));
+    wheel(cx, handle, at, 0., -120.);
+    draw_frame(cx, handle);
+    assert_eq!(
+        cx.update(|cx| dash(cx, &shell).read(cx).dock_scroll.offset().y),
+        px(0.),
+        "the wheel over the table reached the page instead of the table"
+    );
+
+    // The wheel over the chart — a panel with nothing to scroll —
+    // scrolls the page, and the filter row still does not move.
+    let at = viewport_centre(bounds(cx, handle, "panel:chart"));
+    wheel(cx, handle, at, 0., -120.);
+    draw_frame(cx, handle);
+    let off = cx.update(|cx| dash(cx, &shell).read(cx).dock_scroll.offset().y);
+    assert_ne!(
+        off,
+        px(0.),
+        "the wheel over an unscrollable panel body did not scroll the page"
+    );
+    assert_eq!(
+        f32::from(bounds(cx, handle, "filters:region").origin.y),
+        filters_top,
+        "scrolling the page moved the filter row"
+    );
+}
+
 /// Dragging the divider between the two top panels moves it: the left
 /// panel gains exactly the width the right one loses.
 #[gpui::test]
@@ -463,4 +651,230 @@ fn a_divider_drag_clamps_at_the_minimum_size(cx: &mut TestAppContext) {
         (span(&chart_after, &stacked_after) - span(&chart_before, &stacked_before)).abs() < 2.,
         "the top row still fills the page after clamping"
     );
+}
+
+/// 020 AC3: while a panel is being dragged, a "Drop here for a new row"
+/// zone appears at the bottom; dropping the Chart panel on it moves it
+/// out of its row and into a new row of one below the last.
+#[gpui::test]
+fn drag_panel_to_new_row(cx: &mut TestAppContext) {
+    let (handle, shell) = open_dashboard_for_geometry(cx, 1200., 720.);
+    settle(cx, handle);
+    assert!(
+        !paints(cx, handle, "dashboard:new-row-drop"),
+        "no new-row zone while nothing is being dragged"
+    );
+
+    let title = bounds(cx, handle, "dashboard:title:chart");
+    let table = bounds(cx, handle, "panel:table");
+    // The zone pins to the bottom of the dock; aim inside it.
+    let to = point(
+        px(f32::from(table.origin.x) + f32::from(table.size.width) / 2.),
+        px(f32::from(table.origin.y) + f32::from(table.size.height) - 28.),
+    );
+    drag_hold(
+        cx,
+        handle,
+        point(
+            px(f32::from(title.origin.x) + 60.),
+            px(f32::from(title.origin.y) + 8.),
+        ),
+        to,
+        12,
+    );
+    draw_frame(cx, handle);
+    assert!(
+        paints(cx, handle, "dashboard:new-row-drop"),
+        "the new-row zone shows while a panel is being dragged"
+    );
+    release(cx, handle, to);
+    settle(cx, handle);
+
+    assert!(
+        !paints(cx, handle, "dashboard:new-row-drop"),
+        "the zone is gone once the drag ends"
+    );
+    let chart = bounds(cx, handle, "panel:chart");
+    let summary = bounds(cx, handle, "panel:summary");
+    assert!(
+        f32::from(chart.origin.y) > f32::from(summary.origin.y),
+        "the Chart panel now sits in a row below the old last one\nchart:   {chart:?}\nsummary: {summary:?}"
+    );
+    assert!(
+        paints(cx, handle, "panel:stacked"),
+        "the row Chart left keeps the panel it still had"
+    );
+    assert!(
+        !paints(cx, handle, "dashboard:tab:chart"),
+        "the new row holds the Chart panel on its own"
+    );
+    let heights = cx.update(|cx| dash(cx, &shell).read(cx).dock_row_heights.clone());
+    assert_eq!(heights.len(), 3, "the new row joined the saved row heights");
+}
+
+/// 020 AC3: a row whose last panel leaves disappears — emptied by
+/// tabbing its one panel on to another group, the row stack loses the
+/// row and its `dock_row_heights` entry with it.
+#[gpui::test]
+fn row_disappears_when_emptied(cx: &mut TestAppContext) {
+    let (handle, shell) = open_dashboard_for_geometry(cx, 1200., 720.);
+    settle(cx, handle);
+
+    // Table moves up into the top row — dropped on the Monthly panel's
+    // right edge, it joins that row.
+    let stacked = bounds(cx, handle, "panel:stacked");
+    let table_title = bounds(cx, handle, "dashboard:title:table");
+    drag(
+        cx,
+        handle,
+        point(
+            px(f32::from(table_title.origin.x) + 60.),
+            px(f32::from(table_title.origin.y) + 8.),
+        ),
+        point(
+            px(f32::from(stacked.origin.x) + f32::from(stacked.size.width) * 0.85),
+            px(f32::from(stacked.origin.y) + f32::from(stacked.size.height) * 0.5),
+        ),
+        12,
+    );
+    settle(cx, handle);
+    let chart = bounds(cx, handle, "panel:chart");
+    let table = bounds(cx, handle, "panel:table");
+    assert!(
+        (f32::from(table.origin.y) - f32::from(chart.origin.y)).abs() < 2.,
+        "the Transactions panel joined the top row\nchart: {chart:?}\ntable: {table:?}"
+    );
+
+    // Now the bottom row holds Summary alone; tabbing it on to Chart
+    // takes the row's last panel away.
+    let summary_title = bounds(cx, handle, "dashboard:title:summary");
+    let chart_title = bounds(cx, handle, "dashboard:title:chart");
+    drag(
+        cx,
+        handle,
+        point(
+            px(f32::from(summary_title.origin.x) + 60.),
+            px(f32::from(summary_title.origin.y) + 8.),
+        ),
+        point(
+            px(f32::from(chart_title.origin.x) + 60.),
+            px(f32::from(chart_title.origin.y) + 8.),
+        ),
+        12,
+    );
+    settle(cx, handle);
+
+    assert!(
+        paints(cx, handle, "dashboard:tab:summary"),
+        "Summary tabbed into the Chart group"
+    );
+    assert!(
+        !paints(cx, handle, "panel:summary"),
+        "Summary no longer has a frame of its own"
+    );
+    let heights = cx.update(|cx| dash(cx, &shell).read(cx).dock_row_heights.clone());
+    assert_eq!(
+        heights.len(),
+        1,
+        "the emptied row is gone from the row stack and its saved height with it"
+    );
+    let merged = bounds(cx, handle, "panel:chart+summary");
+    let table = bounds(cx, handle, "panel:table");
+    assert!(
+        (f32::from(table.origin.y) - f32::from(merged.origin.y)).abs() < 2.,
+        "one row is left and the panels share it\nmerged: {merged:?}\ntable: {table:?}"
+    );
+}
+
+/// 020 AC3: a row holds at most three panels — dragging a fourth on to
+/// its edge shows no drop indicator and moves nothing.
+#[gpui::test]
+fn fourth_panel_refused(cx: &mut TestAppContext) {
+    let (handle, shell) = open_dashboard_for_geometry(cx, 1200., 720.);
+    settle(cx, handle);
+
+    // Fill the top row to three: Summary on the Chart panel's right
+    // edge. A row with room shows the drop indicator while hovering.
+    let summary_title = bounds(cx, handle, "dashboard:title:summary");
+    let chart = bounds(cx, handle, "panel:chart");
+    let to = point(
+        px(f32::from(chart.origin.x) + f32::from(chart.size.width) * 0.85),
+        px(f32::from(chart.origin.y) + f32::from(chart.size.height) * 0.5),
+    );
+    drag_hold(
+        cx,
+        handle,
+        point(
+            px(f32::from(summary_title.origin.x) + 60.),
+            px(f32::from(summary_title.origin.y) + 8.),
+        ),
+        to,
+        12,
+    );
+    draw_frame(cx, handle);
+    assert!(
+        paints(cx, handle, "dashboard:drop-indicator"),
+        "a row with room offers the drop indicator"
+    );
+    release(cx, handle, to);
+    settle(cx, handle);
+    assert!(
+        paints(cx, handle, "panel:summary"),
+        "Summary joined the top row"
+    );
+
+    // The row is full now: dragging Table on to its edge shows nothing.
+    let summary = bounds(cx, handle, "panel:summary");
+    let table_title = bounds(cx, handle, "dashboard:title:table");
+    let hover = point(
+        px(f32::from(summary.origin.x) + f32::from(summary.size.width) * 0.9),
+        px(f32::from(summary.origin.y) + f32::from(summary.size.height) * 0.5),
+    );
+    drag_hold(
+        cx,
+        handle,
+        point(
+            px(f32::from(table_title.origin.x) + 60.),
+            px(f32::from(table_title.origin.y) + 8.),
+        ),
+        hover,
+        12,
+    );
+    draw_frame(cx, handle);
+    assert!(
+        paints(cx, handle, "dashboard:new-row-drop"),
+        "the drag is live (the frame shows the new-row zone)"
+    );
+    assert!(
+        !paints(cx, handle, "dashboard:drop-indicator"),
+        "no drop indicator on a row that already holds three panels"
+    );
+    // Release back over the Table title: the drag lands nowhere.
+    release(
+        cx,
+        handle,
+        point(
+            px(f32::from(table_title.origin.x) + 60.),
+            px(f32::from(table_title.origin.y) + 8.),
+        ),
+    );
+    settle(cx, handle);
+
+    assert!(
+        paints(cx, handle, "panel:table"),
+        "the Transactions panel kept its frame"
+    );
+    let chart_after = bounds(cx, handle, "panel:chart");
+    let table_after = bounds(cx, handle, "panel:table");
+    assert!(
+        f32::from(table_after.origin.y)
+            > f32::from(chart_after.origin.y) + f32::from(chart_after.size.height) - 2.,
+        "the Transactions panel stayed in its own row\nchart: {chart_after:?}\ntable: {table_after:?}"
+    );
+    assert!(
+        paints(cx, handle, "panel:stacked") && paints(cx, handle, "panel:summary"),
+        "the filled row is unchanged"
+    );
+    let heights = cx.update(|cx| dash(cx, &shell).read(cx).dock_row_heights.clone());
+    assert_eq!(heights.len(), 2, "no row was added by the refused drop");
 }

@@ -340,22 +340,42 @@ transfers, Uncategorized only, Show hidden), then the transaction count,
 then — right-aligned, after the count — the layout **Reset** icon button
 (Lucide `layout-dashboard`, tooltip "Reset layout", 3.101).
 It must fit 1200 × 720 with Custom open. Below sits the **dock**
-(3.100): a vertical split of two rows — top row Chart | Monthly bars,
-bottom row Summary | Transactions, all halves 50 % — with the filter row
-pinned outside it. Panels keep the `Panel` look; the title row is the
+(3.100, 020): a scrolling stack of **rows** — by default two rows, top
+row Chart | Monthly bars, bottom row Summary | Transactions, all halves
+50 % — with the filter row pinned outside it. The rows scroll as a page
+(3.102): the scroll content is as tall as the rows (their saved heights,
+or the viewport halves before a row divider has been dragged), so
+growing a row pushes the rows down and shows the always-on scrollbar
+instead of squeezing anything. Panels keep the `Panel` look; the title row is the
 drag handle (`cursor_grab`): dragging a panel onto another panel's title
 tabs them (a `text_xs` tab strip appears in the frame — tabs only when a
-group holds two or more panels), and onto its content half splits it.
-Dividers resize both neighbours; gutters between panels are 12 px
+group holds two or more panels), and onto its content half splits it. A
+row holds at most three panels: an edge drop that would add a fourth is
+refused (no drop indicator), and while a panel is being dragged a
+"Drop here for a new row" zone pins to the bottom of the dock
+(`text_xs` `muted_foreground` label over `list_active` at 20 %, a
+`border`-colored top rule) and takes the drop as a new row of one below
+the last; a row whose last panel leaves disappears, its saved height
+with it.
+Dividers inside a row resize both neighbours; a row's bottom divider
+resizes **only that row** (3.102) — the page grows or shrinks with it
+and the rows below keep their heights, down to the row's tallest panel
+minimum. Gutters between panels are 12 px
 (`gap_3`, "between page regions") with the divider's hit area in the
 gutter and a `border`-colored line on hover or drag. Minimum panel size
-240 × 160, the table 320 × 200; everything still fits 1200 × 720. There
-is no page scroll: each panel scrolls inside its own frame when its
-content overflows (3.100). The arrangement is **saved**: 500 ms after
-the last move or resize it is written to the `dashboard.layout` settings
-key and restored at launch; a stored layout that is corrupt, of another
-version, or missing a panel falls back to the default 2×2. The Reset
-button (and *View ▸ Reset dashboard layout*) puts the default back and
+240 × 160, the table 320 × 200; everything still fits 1200 × 720. Each
+panel also scrolls inside its own frame when its content overflows
+(3.100). The arrangement is **saved**: 500 ms after the last move or
+resize it is written to the `dashboard.layout` settings key as
+`{version: 2, rows: [{height, panels, sizes}]}` — one entry per row:
+its measured height (`null` while the rows flex), its groups left to
+right (a lone panel is its name, a tab group a `{tabs, active}`
+object), and its split slot widths — and restored at launch (020). A
+stored version-1 layout (the old 2×2 tree) **converts** into rows, its
+arrangement kept and its row heights flexed, instead of resetting; a
+layout that is corrupt, of a newer version, or missing a panel falls
+back to the default two rows. The Reset button (and *View ▸ Reset
+dashboard layout*) puts the default two rows back, heights flexed, and
 saves that (3.101). Top-left, the chart `Panel`
 (*Spending by category*: donut `PieChart` — 3.99, which replaced the
 `BarChart`, its share labels over bars and thinned band labels; the range

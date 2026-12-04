@@ -208,6 +208,15 @@ pub(crate) struct DashboardState {
     /// a layout reset can rebuild the default 2×2 without the page
     /// entity (cheap `Entity` clones).
     pub(in crate::ui::dashboard) dock_panels: Option<DashboardPanels>,
+    /// 3.102: the row stack's scroller — the body below the filter row
+    /// scrolls vertically, and this handle drives its always-on
+    /// scrollbar (ui-conventions, *Scrolling and overflow*).
+    pub(in crate::ui) dock_scroll: ScrollHandle,
+    /// 3.102: one height per row of the stack — the scroll content is
+    /// their sum, so a divider drag grows the page instead of the next
+    /// row. Empty = the default: rows flex to equal halves of the
+    /// viewport.
+    pub(in crate::ui) dock_row_heights: Vec<Pixels>,
     /// 3.101: the pending debounced dock-layout save — every
     /// `DockEvent::LayoutChanged` replaces it, so a drag writes once,
     /// 500 ms after the last event (the 3.56 search-debounce pattern).
@@ -572,6 +581,8 @@ impl DashboardState {
             dock: None,
             _dock_subs: Vec::new(),
             dock_panels: None,
+            dock_scroll: ScrollHandle::new(),
+            dock_row_heights: Vec::new(),
             layout_save_task: None,
             layout_ready: false,
             layout_restore_gen: 0,
