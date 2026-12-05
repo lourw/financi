@@ -29,7 +29,7 @@ use financi_db::rusqlite::Connection;
 use financi_db::seed::{self, LARGE};
 use financi_db::{
     categories, categorize_group, import, list_accounts, list_rules, list_transfer_reviews,
-    sidebar_counts, uncategorized_by_merchant,
+    sidebar_counts, suggest_categories, uncategorized_by_merchant,
 };
 
 /// A fresh large-seed database (categorized, the steady state a rule edit
@@ -250,6 +250,25 @@ fn perf_categorize_group_at_scale() {
         ],
         Duration::from_millis(50),
         5,
+    );
+}
+
+/// 019 AC2: `suggest_categories` indexes every categorized merchant and
+/// scores the whole uncategorized queue against it — 100 000 rows,
+/// 1 000 rules and 80 categories must stay under 200 ms in release.
+#[test]
+#[ignore = "019 perf test: run with --release -- --ignored perf_"]
+fn perf_suggest_categories_at_scale() {
+    let conn = large_db();
+    assert_large_shape(&conn);
+    let mut matched = 0usize;
+    let ts = timed(5, || {
+        matched = suggest_categories(&conn).unwrap().len();
+    });
+    report("perf_suggest_categories", &ts, Duration::from_millis(200));
+    assert!(
+        matched > 0,
+        "the large seed leaves uncategorized merchants to score"
     );
 }
 

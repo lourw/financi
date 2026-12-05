@@ -55,7 +55,8 @@ use financi_db::import::{
     undo_last_import,
 };
 use financi_db::queue::{
-    UncategorizedGroup, categorize_group_with_use, categorize_groups, uncategorized_by_merchant,
+    Suggestion, UncategorizedGroup, categorize_group_with_use, categorize_groups,
+    categorize_merchants, suggest_categories, uncategorized_by_merchant,
 };
 use financi_db::rules::{
     PatternPreview, RuleUse, add_rule_with_use, delete_rule_with_use, list_rules,

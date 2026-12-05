@@ -1,0 +1,186 @@
+{
+  "version": 1,
+  "id": 19,
+  "slug": "suggest-a-category-for-each-uncategorize",
+  "title": "Suggest a category for each uncategorized merchant",
+  "kind": "feat",
+  "scope": "queue",
+  "priority": 3,
+  "status": "merged",
+  "park_reason": "",
+  "base": "53423d908cd1553be47ecfcf9e9151a20ae6bdad",
+  "created": 1795850319.596654,
+  "updated": 1796504629.9188037,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Token-similarity suggest_categories in financi-db",
+      "covers": "AC1,AC2",
+      "deps": "",
+      "status": "verified",
+      "sha": "e67c3a8607293e90a87a9ed933c49b2eb744e7ac",
+      "note": "suggest_categories + Suggestion in queue.rs with look-alike/threshold/tie-break tests and ignored perf_suggest_categories_at_scale; gate PASS (format, lint, test).",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Show suggestions in queue pickers and accept them",
+      "covers": "AC3,AC5",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "27ee60da27cc7d9559113c9baf672869037dbfa7",
+      "note": "Finished the interrupted attempt: applied the 5 rustfmt fixes from the gate log by hand (no `factory fmt` in this build); gate PASS (format, lint, test); suggestion overlay/accept/override tests green.",
+      "fixes": 1
+    },
+    {
+      "n": 3,
+      "title": "Accept all suggestions",
+      "covers": "AC4",
+      "deps": "T2",
+      "status": "verified",
+      "sha": "2d9fa6980a2a9ccb6e68ce631d2279e19055a77e",
+      "note": "Accept-all wired via new categorize_merchants bulk path + two-click armed header button; 3 new tests green, gate PASS (packet's Groceries==3 count was off by one; fixture math gives 4).",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 11,
+    "cost_usd": 0,
+    "secs": 8634.755894154001,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1795850319.5979683,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1795850319.6320236,
+      "kind": "doc",
+      "msg": "imported plan (3 tasks)"
+    },
+    {
+      "ts": 1795850319.634607,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1796495993.8654656,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1796496274.425437,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796497448.7406077,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796497457.5329857,
+      "task": 1,
+      "kind": "commit",
+      "msg": "e67c3a86 3 files changed, 315 insertions(+), 4 deletions(-)"
+    },
+    {
+      "ts": 1796497773.942224,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796497780.111473,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796499194.046682,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796501132.3618011,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796501539.2615643,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796501544.5575373,
+      "task": 2,
+      "kind": "commit",
+      "msg": "27ee60da 5 files changed, 320 insertions(+), 21 deletions(-)"
+    },
+    {
+      "ts": 1796502044.9295845,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796502052.5226262,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796502764.6716628,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796504060.7578397,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796504067.0804384,
+      "task": 3,
+      "kind": "commit",
+      "msg": "2d9fa698 5 files changed, 377 insertions(+), 3 deletions(-)"
+    },
+    {
+      "ts": 1796504404.25198,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796504405.9936233,
+      "task": 3,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796504405.9962564,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796504611.2578351,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1796504629.9203093,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

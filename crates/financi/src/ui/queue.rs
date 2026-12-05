@@ -79,6 +79,11 @@ pub(super) struct QueuePage {
     /// The queue: uncategorized transactions grouped by merchant, newest
     /// first (as [`uncategorized_by_merchant`] returns them).
     pub(super) groups: Vec<UncategorizedGroup>,
+    /// 019 T2: the suggested category per queued merchant, cloned from
+    /// the `Catalog` snapshot with the groups (they change together —
+    /// every S_QUEUE reload brings both, AC5). No cache: it is as fresh
+    /// as the list it annotates.
+    suggestions: HashMap<String, Suggestion>,
     /// 011 T2: generation of `groups` — bumped at every mutation (the
     /// `apply` load, the categorize remove, the failed-write undo
     /// insert). The two caches below key on it, so a frame where the
@@ -144,6 +149,13 @@ pub(super) struct QueuePage {
     /// 018 AC3: a bulk Categorize write is in flight — the button stays
     /// disabled until it lands.
     bulk_busy: bool,
+    /// 019 AC4: the header's "Accept N suggestions" two-click confirm —
+    /// armed by the first click, fired by the second, disarmed by
+    /// Escape and by any `apply`/restore (*Destructive actions*).
+    pub(super) accept_armed: bool,
+    /// 019 AC4: queued rows that carry a suggestion, cached in `apply`
+    /// so the header stays O(1) per frame (011 AC1).
+    accept_n: usize,
     /// 3.21: the virtualized list's scroll handle, alive as long as the
     /// page (see the note on `tree_scroll` in 3.21).
     pub(super) scroll: VirtualListScrollHandle,
@@ -203,11 +215,26 @@ impl PageEntity for QueuePage {
     }
 
     fn apply(&mut self, cx: &mut Context<Self>) {
-        let (groups, choices) = {
+        let (groups, suggestions, choices) = {
             let cat = self.catalog.read(cx);
-            (cat.snap.queue.clone(), cat.cat_choices())
+            (
+                cat.snap.queue.clone(),
+                cat.snap.suggestions.clone(),
+                cat.cat_choices(),
+            )
         };
         self.groups = groups;
+        // 019 T2: the suggestions refresh with the groups, same snapshot.
+        self.suggestions = suggestions;
+        // 019 AC4: the header button's count — the rows the list still
+        // shows that carry a suggestion (stale keys are skipped) — and
+        // any change disarms the two-click confirm.
+        self.accept_n = self
+            .groups
+            .iter()
+            .filter(|g| self.suggestions.contains_key(&g.merchant))
+            .count();
+        self.accept_armed = false;
         // 018 AC1: the page opens focused — a focus that is missing or
         // names a group that left the queue moves to the first row, and
         // an empty list has none.
@@ -284,6 +311,7 @@ impl QueuePage {
             focus_pending: false,
             _catalog,
             groups: Vec::new(),
+            suggestions: HashMap::new(),
             groups_gen: 0,
             items_cache: DataListCache::new(),
             summary: None,
@@ -301,6 +329,8 @@ impl QueuePage {
             bulk_target: None,
             bulk_target_sub: None,
             bulk_busy: false,
+            accept_armed: false,
+            accept_n: 0,
             scroll: VirtualListScrollHandle::new(),
             painted_lo: Cell::new(0),
             painted_hi: Cell::new(0),
@@ -322,6 +352,12 @@ impl QueuePage {
         self.inputs.borrow_mut().clear();
         self.regexes.borrow_mut().clear();
         self.input_subs.borrow_mut().clear();
+        // 019 T2: a restore also invalidates every suggestion — the next
+        // S_QUEUE reload recomputes them against the new file.
+        self.suggestions.clear();
+        // 019 AC4: with them the accept-all button and its arm.
+        self.accept_armed = false;
+        self.accept_n = 0;
         self.picker_items = None;
         self.pickers_need_items = false;
         self.error = None;
@@ -536,7 +572,15 @@ impl QueuePage {
         };
         // 3.59: the grouped items carry the sub-category id as their
         // value, so the pick resolves directly — no positional lookup.
-        let Some(category_id) = picker.read(cx).selected_value().copied() else {
+        // 019 AC3: with no pick the row's suggestion stands in — the
+        // Categorize button is enabled exactly when one of the two
+        // exists, and only with neither does the banner fire.
+        let Some(category_id) = picker
+            .read(cx)
+            .selected_value()
+            .copied()
+            .or_else(|| self.suggestions.get(&merchant).map(|s| s.category_id))
+        else {
             self.error = Some("Choose a category for this merchant first.".into());
             cx.notify();
             return;
@@ -706,6 +750,83 @@ impl QueuePage {
         })
         .detach();
     }
+
+    /// 019 AC4: the header's "Accept N suggestions" — every suggested
+    /// row categorized with its own suggested category in one DB call
+    /// ([`categorize_merchants`], all-or-nothing), one toast, one undo
+    /// step. The confirm is the two-click arm in the control itself
+    /// (`docs/ui-conventions.md` *Destructive actions*: two clicks, no
+    /// modal); Escape and any suggestions change disarm.
+    fn accept_all_suggestions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 5.3 review fix: refuse writes while an export/restore is in
+        // flight, and never run two bulk writes at once — accept-all
+        // shares the bulk bar's in-flight flag.
+        if self.writes_blocked.get() || self.bulk_busy {
+            return;
+        }
+        // The suggested pairs in queue order — a suggestion whose
+        // merchant left the queue is skipped.
+        let pairs: Vec<(String, i64)> = self
+            .groups
+            .iter()
+            .filter_map(|g| {
+                self.suggestions
+                    .get(&g.merchant)
+                    .map(|s| (g.merchant.clone(), s.category_id))
+            })
+            .collect();
+        if pairs.is_empty() {
+            return;
+        }
+        // First click: arm the confirm, write nothing.
+        if !self.accept_armed {
+            self.accept_armed = true;
+            cx.notify();
+            return;
+        }
+        let n = pairs.len();
+        self.accept_armed = false;
+        self.bulk_busy = true;
+        cx.notify();
+        let db = self.db.clone();
+        // 022 T4: the journal label rides back with the action id.
+        let journal_label = format!("categorize {n} merchants");
+        let toast = format!("Categorized {n} merchants");
+        // 3.64: detached — a later action must not swallow this write.
+        cx.spawn_in(window, async move |this, cx| {
+            let result = on_db_undoable(&db, journal_label.clone(), move |c| {
+                categorize_merchants(c, &pairs)
+            })
+            .await;
+            let _ = this.update_in(cx, |this, _window, cx| match result {
+                Ok((_, action)) => {
+                    cx.emit(PageEvent::Toast {
+                        message: toast,
+                        error: false,
+                        undo: Some((action, journal_label.into())),
+                    });
+                    // The queue reloads everything; the busy flag
+                    // retires with the write.
+                    this.bulk_busy = false;
+                    cx.emit(PageEvent::Refresh);
+                    cx.notify();
+                }
+                Err(e) => {
+                    // Nothing was written — re-arm so one click can
+                    // retry, and report the refusal.
+                    this.bulk_busy = false;
+                    this.accept_armed = true;
+                    cx.emit(PageEvent::Toast {
+                        message: e,
+                        error: true,
+                        undo: None,
+                    });
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
     /// The move scrolls the row into view and drops the type-to-pick
     /// buffer — the letters typed so far belong to the old row.
     fn move_focus(&mut self, delta: i32, cx: &mut Context<Self>) {
@@ -809,7 +930,13 @@ impl QueuePage {
             .pickers
             .borrow()
             .get(&merchant)
-            .is_some_and(|p| p.read(cx).selected_value().is_some());
+            .is_some_and(|p| p.read(cx).selected_value().is_some())
+            // 019 AC3: Enter accepts the row's suggestion too — but only
+            // with an empty type-to-pick buffer, so 018's "nonsense query
+            // ⇒ Enter does nothing" survives: a typed query that matches
+            // nothing has cleared the pick, and it must not categorize
+            // with the suggestion behind the user's back.
+            || (self.pick_query.is_empty() && self.suggestions.contains_key(&merchant));
         if !picked {
             return;
         }
@@ -931,7 +1058,30 @@ impl Render for QueuePage {
             .as_ref()
             .map(|(_, text)| text.clone())
             .unwrap_or_default();
-        let header = page_header(cx, "To categorize", summary.clone(), Vec::new())
+        // 019 AC4: the header's Accept-all action — built only while
+        // suggestions exist (hidden at N = 0). The two-click confirm
+        // rides in the control (*Destructive actions*): armed flips
+        // the label and paints danger; Escape and any change disarm.
+        let actions: Vec<AnyElement> = if self.accept_n == 0 {
+            Vec::new()
+        } else {
+            let n = self.accept_n;
+            let btn = Button::new("queue-accept-suggestions")
+                .label(if self.accept_armed {
+                    format!("Click again to accept {n}")
+                } else {
+                    format!("Accept {n} suggestions")
+                })
+                .flex_shrink_0()
+                .disabled(self.bulk_busy)
+                .debug_selector(move || format!("queue:accept-suggestions:{n}"))
+                .on_click(
+                    cx.listener(|this, _, window, cx| this.accept_all_suggestions(window, cx)),
+                );
+            let btn = if self.accept_armed { btn.danger() } else { btn };
+            vec![btn.into_any_element()]
+        };
+        let header = page_header(cx, "To categorize", summary.clone(), actions)
             .debug_selector(move || format!("queue:summary:{summary}"));
         // 018 AC3: while rows are checked the bulk bar takes the heading
         // slot — the Move bar's shape (Rules does exactly this): count,
@@ -1279,8 +1429,26 @@ impl Render for QueuePage {
                                     move || format!("queue:total-col:{m}")
                                 })
                                 .child(flow::money(g.total_cents));
+                            // 019 AC3: the row's suggestion, shown while
+                            // its picker holds no pick. A plain absolute
+                            // overlay on the trigger (the chart donut
+                            // center's pattern): the Select's placeholder
+                            // is a bare string that takes no icon, italic
+                            // or tooltip, and a listener-free overlay
+                            // leaves the picker clickable underneath — a
+                            // real pick hides it and overrides.
+                            let has_pick = picker
+                                .as_ref()
+                                .is_some_and(|picker| picker.read(cx).selected_value().is_some());
+                            let suggestion = if has_pick {
+                                None
+                            } else {
+                                this.suggestions.get(&merchant).cloned()
+                            };
+                            let picked = has_pick || suggestion.is_some();
                             let picker_cell = div()
                                 .w_full()
+                                .relative()
                                 .debug_selector({
                                     let m = merchant.clone();
                                     move || format!("queue:picker-col:{m}")
@@ -1291,20 +1459,65 @@ impl Render for QueuePage {
                                         .placeholder("Category…")
                                         .into_any_element(),
                                     None => div().into_any_element(),
+                                })
+                                .when_some(suggestion, |cell, suggestion| {
+                                    // The suggested sub-category's label
+                                    // — the same "Parent › Child" title
+                                    // the trigger paints for a real pick.
+                                    let items = this
+                                        .picker_items
+                                        .clone()
+                                        .unwrap_or_else(|| this.catalog.read(cx).cat_choices());
+                                    let label = items
+                                        .iter()
+                                        .flat_map(|group| group.items.iter())
+                                        .find(|c| c.id == suggestion.category_id)
+                                        .map(|c| c.title())
+                                        .unwrap_or_default();
+                                    let tip = format!("Suggested from {}", suggestion.because);
+                                    cell.child(
+                                        h_flex()
+                                            .id(SharedString::from(format!(
+                                                "queue-suggestion-{merchant}"
+                                            )))
+                                            .absolute()
+                                            // The trigger's text inset:
+                                            // 1 px border + Medium
+                                            // `input_px` (gpui-component
+                                            // `Size::input_px`).
+                                            .left(px(11.))
+                                            .top_0()
+                                            .bottom_0()
+                                            .items_center()
+                                            .gap_1()
+                                            .text_color(muted)
+                                            .debug_selector({
+                                                let m = merchant.clone();
+                                                move || format!("queue:suggestion:{m}")
+                                            })
+                                            .tooltip(move |window, cx| {
+                                                let tip = tip.clone();
+                                                Tooltip::element(move |_, _| {
+                                                    div().child(tip.clone())
+                                                })
+                                                .build(window, cx)
+                                            })
+                                            .child(Icon::new(IconName::Sparkles).xsmall())
+                                            .child(div().italic().child(label)),
+                                    )
                                 });
                             // 3.34: quiet and disabled until the row's
-                            // picker holds a category. 006 T1: an
-                            // icon-only row action (`row_action_button`,
-                            // ui-conventions *Interaction*: icon-only
-                            // actions explain themselves on hover) — the
-                            // 32 px column has no room for a label, and
-                            // the "Categorize" tooltip names it. Row-level
-                            // buttons are never primary (D12), so only
-                            // rows ready to apply are clickable. The debug
-                            // selector records the state for tests.
-                            let picked = picker
-                                .as_ref()
-                                .is_some_and(|picker| picker.read(cx).selected_value().is_some());
+                            // picker holds a category — or, 019 AC3, the
+                            // row has a suggestion to accept (`picked`).
+                            // 006 T1: an icon-only row action
+                            // (`row_action_button`, ui-conventions
+                            // *Interaction*: icon-only actions explain
+                            // themselves on hover) — the 32 px column has
+                            // no room for a label, and the "Categorize"
+                            // tooltip names it. Row-level buttons are
+                            // never primary (D12), so only rows ready to
+                            // apply are clickable. The debug selector
+                            // records the state for tests.
                             let categorize_cell = div()
                                 .w_full()
                                 .debug_selector({
@@ -1371,6 +1584,13 @@ impl Render for QueuePage {
                 // *Interaction*): the error banner first; with nothing
                 // left it propagates to the window-level bindings.
                 if this.error.take().is_some() {
+                    cx.notify();
+                    return;
+                }
+                // 019 AC4: an armed accept-all disarms before anything
+                // else — Escape never leaves a pending two-click write.
+                if this.accept_armed {
+                    this.accept_armed = false;
                     cx.notify();
                     return;
                 }

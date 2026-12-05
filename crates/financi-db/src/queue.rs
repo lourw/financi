@@ -13,7 +13,9 @@
 //! group and everything else the rule matches (3.95: the rule's pattern
 //! may be written by the user, not just the merchant name).
 //! [`categorize_group_with_use`] is the same action carrying the fresh
-//! rule-use counts (017).
+//! rule-use counts (017). [`suggest_categories`] is the queue's helper (019):
+//! it proposes a category for each uncategorized merchant by weighted token
+//! similarity to the categorized ones.
 
 use std::collections::HashMap;
 
@@ -218,6 +220,49 @@ pub fn categorize_groups(
     Ok(created)
 }
 
+/// [`categorize_groups`] with a per-merchant target (019 AC4): one
+/// merchant-name rule per `(merchant, category_id)` pair, all written
+/// in a single transaction — the Accept-all-suggestions button's bulk
+/// path. The transaction shape is the same one copied per pair: each
+/// target is validated with [`ensure_assignable`] inside the
+/// transaction, so any refusal rolls back everything; an empty trimmed
+/// merchant is [`DbError::EmptyRulePattern`]; an already-identical rule
+/// (same pattern, same category) is skipped, never duplicated; each
+/// inserted rule re-evaluates only its own rows through
+/// [`apply_new_rule`]; [`crate::recurring::detect_recurring`] runs once
+/// before the commit. Returns the number of rules created.
+pub fn categorize_merchants(conn: &Connection, pairs: &[(String, i64)]) -> Result<usize> {
+    let tx = conn.unchecked_transaction()?;
+    let mut created = 0usize;
+    for (merchant, category_id) in pairs {
+        ensure_assignable(&tx, *category_id)?;
+        let merchant = merchant.trim();
+        if merchant.is_empty() {
+            return Err(DbError::EmptyRulePattern);
+        }
+        let identical: bool = tx.query_row(
+            "SELECT EXISTS (
+                SELECT 1 FROM category_rules
+                 WHERE pattern = ?1 AND is_regex = 0 AND category_id = ?2
+             )",
+            (merchant, category_id),
+            |r| r.get(0),
+        )?;
+        if identical {
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO category_rules (pattern, is_regex, category_id) VALUES (?1, 0, ?2)",
+            (merchant, category_id),
+        )?;
+        apply_new_rule(&tx, tx.last_insert_rowid())?;
+        created += 1;
+    }
+    crate::recurring::detect_recurring(&tx)?;
+    tx.commit()?;
+    Ok(created)
+}
+
 /// Does `pattern` match at least one of the group's transactions — the
 /// same rows [`uncategorized_by_merchant`] groups (uncategorized, not
 /// hidden, cleaned merchant equal)? The comparison runs in Rust because
@@ -249,6 +294,191 @@ fn pattern_matches_group(
         }
     }
     Ok(false)
+}
+
+/// A category suggestion for one uncategorized merchant (019): the category
+/// of the most similar categorized merchant, `score` in 0..=1 by weighted
+/// token similarity, and `because` the name of the best-matching
+/// categorized merchant behind the recommendation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Suggestion {
+    pub category_id: i64,
+    pub score: f64,
+    pub because: String,
+}
+
+/// Suggestions weaker than this are dropped: too little token overlap to
+/// trust (019 AC1).
+const SUGGEST_MIN_SCORE: f64 = 0.5;
+
+/// The similarity tokens of a merchant name: lowercased alphanumeric runs,
+/// each kept once in first-appearance order, with digits-only tokens dropped
+/// — those are store numbers (`#12`), which differ between branches of the
+/// same chain and would sink every look-alike match.
+fn similarity_tokens(text: &str) -> Vec<String> {
+    let mut tokens: Vec<String> = Vec::new();
+    for word in text.to_lowercase().split(|c: char| !c.is_alphanumeric()) {
+        if word.is_empty() || word.chars().all(|c| c.is_numeric()) {
+            continue;
+        }
+        if !tokens.iter().any(|t| t == word) {
+            tokens.push(word.to_string());
+        }
+    }
+    tokens
+}
+
+/// A categorized merchant in the similarity index (its weight already
+/// summed into the per-category token weights).
+struct IndexedMerchant {
+    merchant: String,
+    tokens: Vec<String>,
+}
+
+/// Suggestions for the uncategorized merchants [`uncategorized_by_merchant`]
+/// lists: for each, the category whose categorized merchants share the most
+/// tokens, by weighted Jaccard similarity.
+///
+/// The index is built from the categorized, unhidden transactions: every
+/// cleaned merchant contributes its tokens with a weight of its transaction
+/// count, summed per category and normalized by the category's heaviest
+/// token, so frequent merchants count for more without a big category's
+/// token soup swallowing the score (a single-merchant category is plain
+/// Jaccard). The best category must reach [`SUGGEST_MIN_SCORE`]; ties break
+/// by category id, and `because` is the single categorized merchant in the
+/// winning category with the highest token overlap (ties: name ascending).
+pub fn suggest_categories(conn: &Connection) -> Result<HashMap<String, Suggestion>> {
+    // Categorized, unhidden transactions grouped by cleaned merchant and
+    // category: (merchant, category) -> transaction count. The same cleaned
+    // merchant in two categories is two entries; hidden rows are left out
+    // like everywhere else.
+    let mut weights: HashMap<(String, i64), i64> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT description_raw, category_id
+               FROM transactions
+              WHERE category_id IS NOT NULL AND hidden = 0",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        for row in rows {
+            let (description_raw, category_id) = row?;
+            let name = merchant(&description_raw);
+            if name.is_empty() {
+                continue;
+            }
+            *weights.entry((name, category_id)).or_insert(0) += 1;
+        }
+    }
+
+    // Inverted index token -> candidate categories, summed token weights
+    // per category, and the merchants per category for `because`.
+    let mut token_categories: HashMap<String, Vec<i64>> = HashMap::new();
+    let mut category_weights: HashMap<i64, HashMap<String, i64>> = HashMap::new();
+    let mut category_merchants: HashMap<i64, Vec<IndexedMerchant>> = HashMap::new();
+    for ((name, category_id), weight) in weights {
+        let tokens = similarity_tokens(&name);
+        if tokens.is_empty() {
+            continue; // nothing to match on
+        }
+        let token_weights = category_weights.entry(category_id).or_default();
+        for token in &tokens {
+            *token_weights.entry(token.clone()).or_insert(0) += weight;
+            let categories = token_categories.entry(token.clone()).or_default();
+            if !categories.contains(&category_id) {
+                categories.push(category_id);
+            }
+        }
+        category_merchants
+            .entry(category_id)
+            .or_default()
+            .push(IndexedMerchant {
+                merchant: name,
+                tokens,
+            });
+    }
+    for merchants in category_merchants.values_mut() {
+        merchants.sort_by(|a, b| a.merchant.cmp(&b.merchant)); // deterministic `because`
+    }
+
+    let mut suggestions = HashMap::new();
+    for group in uncategorized_by_merchant(conn)? {
+        let tokens = similarity_tokens(&group.merchant);
+        if tokens.is_empty() {
+            continue;
+        }
+        let mut candidates: Vec<i64> = Vec::new();
+        for token in &tokens {
+            if let Some(categories) = token_categories.get(token) {
+                for category_id in categories {
+                    if !candidates.contains(category_id) {
+                        candidates.push(*category_id);
+                    }
+                }
+            }
+        }
+        let mut best: Option<Suggestion> = None;
+        for category_id in candidates {
+            let token_weights = &category_weights[&category_id];
+            let heaviest = token_weights.values().copied().max().unwrap_or(1).max(1) as f64;
+            // Weighted Jaccard: the uncategorized merchant contributes 1
+            // per token, the category contributes its normalized weight.
+            // min(1, normalized) = normalized on shared tokens and
+            // max(1, normalized) = 1 there, so the union starts at the
+            // token count and only the category-only tokens add weight.
+            let (mut shared, mut union) = (0.0, tokens.len() as f64);
+            for (token, weight) in token_weights {
+                let normalized = *weight as f64 / heaviest;
+                if tokens.iter().any(|t| t == token) {
+                    shared += normalized;
+                } else {
+                    union += normalized;
+                }
+            }
+            let score = shared / union;
+            let wins = match &best {
+                None => true,
+                Some(b) => score > b.score || (score == b.score && category_id < b.category_id),
+            };
+            if wins {
+                best = Some(Suggestion {
+                    category_id,
+                    score,
+                    because: String::new(),
+                });
+            }
+        }
+        if let Some(mut best) = best.filter(|s| s.score >= SUGGEST_MIN_SCORE) {
+            best.because = best_matching_merchant(&category_merchants[&best.category_id], &tokens);
+            suggestions.insert(group.merchant, best);
+        }
+    }
+    Ok(suggestions)
+}
+
+/// The merchant in a scored category with the highest plain token Jaccard
+/// against `tokens`; the list is name-sorted and the compare is strict, so
+/// ties keep the first name.
+fn best_matching_merchant(merchants: &[IndexedMerchant], tokens: &[String]) -> String {
+    let mut best: Option<(f64, &str)> = None;
+    for merchant in merchants {
+        let shared = merchant
+            .tokens
+            .iter()
+            .filter(|t| tokens.contains(t))
+            .count();
+        let only_here = merchant
+            .tokens
+            .iter()
+            .filter(|t| !tokens.contains(t))
+            .count();
+        let score = shared as f64 / (tokens.len() + only_here) as f64;
+        if best.is_none_or(|(best_score, _)| score > best_score) {
+            best = Some((score, &merchant.merchant));
+        }
+    }
+    best.expect("a scored category has at least one merchant")
+        .1
+        .to_string()
 }
 
 #[cfg(test)]
@@ -831,5 +1061,178 @@ mod tests {
             2
         );
         assert_eq!(category_of(&conn, coffee), Some(cat));
+    }
+
+    // -- 019 AC4: the accept-all bulk path (per-merchant targets).
+
+    #[test]
+    fn categorize_merchants_categorizes_each_pair_in_one_call() {
+        let conn = open_in_memory().unwrap();
+        let groceries = child_category(&conn, "Groceries");
+        let dining = child_category(&conn, "Dining");
+        let coffee1 = add_tx(&conn, "COFFEE SHOP A #12 VANCOUVER", -300, "2026-10-31");
+        let coffee2 = add_tx(&conn, "COFFEE SHOP A #12 VANCOUVER", -350, "2026-11-01");
+        let cafe = add_tx(&conn, "CORNER CAFE #7    VANCOUVER", -900, "2026-11-02");
+        let stayed = add_tx(&conn, "HOTEL  DOWNTOWN", -12000, "2026-11-04");
+
+        let created = categorize_merchants(
+            &conn,
+            &[
+                ("COFFEE SHOP A #12".into(), groceries),
+                ("CORNER CAFE #7".into(), dining),
+            ],
+        )
+        .unwrap();
+        assert_eq!(created, 2, "one rule per merchant");
+        assert_eq!(category_of(&conn, coffee1), Some(groceries));
+        assert_eq!(category_of(&conn, coffee2), Some(groceries));
+        assert_eq!(category_of(&conn, cafe), Some(dining));
+        assert_eq!(category_of(&conn, stayed), None, "unlisted merchants stay");
+
+        let listed = crate::rules::list_rules(&conn).unwrap();
+        let rules: Vec<(&str, bool, i64)> = listed
+            .iter()
+            .map(|r| (r.pattern.as_str(), r.is_regex, r.category_id))
+            .collect();
+        assert_eq!(
+            rules,
+            [
+                ("COFFEE SHOP A #12", false, groceries),
+                ("CORNER CAFE #7", false, dining),
+            ],
+            "one substring rule per merchant, each named after its own \
+             merchant and targeting its own category"
+        );
+    }
+
+    #[test]
+    fn categorize_merchants_refusal_rolls_back_everything() {
+        let conn = open_in_memory().unwrap();
+        let cat = child_category(&conn, "Bulk");
+        let parent = create_parent(&conn, "Home", CategoryKind::Expense).unwrap();
+        let coffee = add_tx(&conn, "COFFEE    VANCOUVER BC", -450, "2026-10-31");
+        let bistro = add_tx(&conn, "BISTRO  VANCOUVER", -3000, "2026-10-20");
+
+        // The first pair is fine; the second names a parent — the whole
+        // call must write nothing, including the first pair's rule.
+        assert!(matches!(
+            categorize_merchants(
+                &conn,
+                &[("COFFEE".into(), cat), ("BISTRO".into(), parent)],
+            )
+            .unwrap_err(),
+            DbError::ParentCategoryNotAssignable(name) if name == "Home"
+        ));
+        assert!(
+            crate::rules::list_rules(&conn).unwrap().is_empty(),
+            "the refusal wrote no rules"
+        );
+        assert_eq!(category_of(&conn, coffee), None);
+        assert_eq!(category_of(&conn, bistro), None);
+    }
+
+    /// File a transaction under a category directly (bypassing rules).
+    fn categorize(conn: &Connection, id: i64, category: i64) {
+        conn.execute(
+            "UPDATE transactions SET category_id = ?1 WHERE id = ?2",
+            (category, id),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn suggests_the_category_of_a_look_alike_merchant() {
+        let conn = open_in_memory().unwrap();
+        let coffee = child_category(&conn, "Coffee");
+        let deli = child_category(&conn, "Deli");
+        for date in ["2026-10-01", "2026-10-08"] {
+            let id = add_tx(&conn, "COFFEE SHOP A #3    VANCOUVER", -300, date);
+            categorize(&conn, id, coffee);
+        }
+        categorize(
+            &conn,
+            add_tx(&conn, "SUBWAY CLUB    TORONTO", -900, "2026-10-02"),
+            deli,
+        );
+        // The look-alike (different store number) and a digit-heavy variant
+        // whose match only works because digits-only tokens are dropped.
+        add_tx(&conn, "COFFEE SHOP A #12    BURNABY", -400, "2026-11-01");
+        add_tx(&conn, "COFFEE SHOP 123 456    SURREY", -425, "2026-11-03");
+        // Unrelated uncategorized merchant…
+        add_tx(
+            &conn,
+            "HOTROCK QUARRY MUSEUM    WHISTLER",
+            -50,
+            "2026-11-02",
+        );
+        // …whose only look-alike is hidden, so it stays uncategorized-suggested.
+        let hidden = add_tx(&conn, "HOTROCK QUARRY MUSEUM #2    X", -60, "2026-10-03");
+        conn.execute(
+            "UPDATE transactions SET category_id = ?1, hidden = 1 WHERE id = ?2",
+            (deli, hidden),
+        )
+        .unwrap();
+
+        let suggestions = suggest_categories(&conn).unwrap();
+        let look_alike = &suggestions["COFFEE SHOP A #12"];
+        assert_eq!(look_alike.category_id, coffee);
+        assert!(look_alike.score >= 0.5, "score {}", look_alike.score);
+        assert_eq!(look_alike.because, "COFFEE SHOP A #3");
+        let mut keys: Vec<&String> = suggestions.keys().collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            ["COFFEE SHOP 123 456", "COFFEE SHOP A #12"],
+            "store numbers and digit tokens drop out; the unrelated merchant \
+             and the hidden look-alike leave no suggestion"
+        );
+    }
+
+    #[test]
+    fn threshold_is_inclusive_at_half() {
+        let conn = open_in_memory().unwrap();
+        let coffee = child_category(&conn, "Coffee");
+        categorize(
+            &conn,
+            add_tx(&conn, "COFFEE SHOP A #3    VANCOUVER", -300, "2026-10-01"),
+            coffee,
+        );
+        add_tx(&conn, "COFFEE SHOP XY    X", -100, "2026-11-01"); // 2 of 4 tokens: 0.5
+        add_tx(&conn, "COFFEE SHOP XY ZW    X", -100, "2026-11-02"); // 2 of 5: 0.4
+
+        let suggestions = suggest_categories(&conn).unwrap();
+        assert_eq!(
+            suggestions.keys().collect::<Vec<_>>(),
+            ["COFFEE SHOP XY"],
+            "exactly 0.5 suggests, below it does not"
+        );
+        assert_eq!(suggestions["COFFEE SHOP XY"].score, 0.5);
+    }
+
+    #[test]
+    fn ties_break_by_category_id() {
+        let conn = open_in_memory().unwrap();
+        let first = child_category(&conn, "First");
+        let second = child_category(&conn, "Second");
+        // Two categorized merchants that tokenize identically (store numbers
+        // dropped) but sit in different categories: both score 1.0.
+        categorize(
+            &conn,
+            add_tx(&conn, "TWIN STORE #9    A", -100, "2026-10-01"),
+            second,
+        );
+        categorize(
+            &conn,
+            add_tx(&conn, "TWIN STORE #8    B", -100, "2026-10-02"),
+            first,
+        );
+        add_tx(&conn, "TWIN STORE #7    C", -100, "2026-11-01");
+
+        let suggestions = suggest_categories(&conn).unwrap();
+        assert_eq!(
+            suggestions["TWIN STORE #7"].category_id,
+            first.min(second),
+            "equal scores pick the lower category id, whatever the insertion order"
+        );
     }
 }

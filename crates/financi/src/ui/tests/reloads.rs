@@ -450,8 +450,14 @@ fn categorize_reloads_only_the_queue_and_counts(cx: &mut TestAppContext) {
     let names = cx.update(|cx| logged(cx, &shell));
     assert_eq!(
         names,
-        ["uncategorized_by_merchant".to_string()],
-        "the categorize reloads its queue groups and nothing else"
+        [
+            "uncategorized_by_merchant".to_string(),
+            // 019 T2: the suggestions ride the queue section, so the
+            // reload's query pair refreshes together (AC5).
+            "suggest_categories".to_string(),
+        ],
+        "the categorize reloads its queue section (groups and suggestions) \
+         and nothing else"
     );
     // The rule-use counts rode the write: they are in the snapshot, and no
     // query ran for them (the exact log above is the proof).
@@ -583,8 +589,17 @@ fn five_consecutive_categorizes_reload_only_the_queue_each(cx: &mut TestAppConte
     let names = cx.update(|cx| shell.read(cx).db.query_log().names());
     assert_eq!(
         names,
-        vec!["uncategorized_by_merchant".to_string(); 5],
-        "five clicks, five queue queries, nothing else — no reload storm"
+        // 019 T2: the queue section is two queries now (groups +
+        // suggestions); five clicks still mean exactly five section loads.
+        (0..5)
+            .flat_map(|_| {
+                [
+                    "uncategorized_by_merchant".to_string(),
+                    "suggest_categories".to_string(),
+                ]
+            })
+            .collect::<Vec<_>>(),
+        "five clicks, five queue-section reloads, nothing else — no reload storm"
     );
     cx.update(|cx| {
         let snap = &shell.read(cx).catalog.read(cx).snap;

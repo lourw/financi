@@ -231,6 +231,11 @@ pub(super) struct Snapshot {
     pub total: i64,
     pub uncategorized: i64,
     pub queue: Vec<UncategorizedGroup>,
+    /// 019 T2: the suggested category per queued merchant, keyed by the
+    /// cleaned merchant — the same key as [`Snapshot::queue`]'s groups.
+    /// Loaded with the queue and recomputed by every S_QUEUE reload (AC5),
+    /// so it always describes the list the page renders.
+    pub suggestions: HashMap<String, Suggestion>,
     pub reviews: Vec<TransferReview>,
     /// 21 T2: the Transfers page's transfer list (paired transfers and
     /// unpaired transfer rows), loaded with the reviews on the same domain.
@@ -717,6 +722,7 @@ impl Catalog {
         }
         if sections & S_QUEUE != 0 {
             self.snap.queue = s.queue;
+            self.snap.suggestions = s.suggestions;
         }
         if sections & S_TRANSFERS != 0 {
             self.snap.reviews = s.reviews;
@@ -801,6 +807,10 @@ fn load_sections(
     if sections & S_QUEUE != 0 {
         log.record("uncategorized_by_merchant");
         snap.queue = uncategorized_by_merchant(c)?;
+        // 019 T2: the suggestions ride the queue load — recomputed on
+        // every S_QUEUE reload (every categorize, AC5) on the worker.
+        log.record("suggest_categories");
+        snap.suggestions = suggest_categories(c)?;
     }
     if sections & S_TRANSFERS != 0 {
         log.record("list_transfer_reviews");

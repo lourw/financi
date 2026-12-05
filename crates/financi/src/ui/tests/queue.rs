@@ -2217,3 +2217,319 @@ fn queue_shift_arrows_extend_selection(cx: &mut TestAppContext) {
         "the bulk bar is gone once nothing is checked"
     );
 }
+
+// -- 019 T2: merchant suggestions ------------------------------------------
+
+/// The chart rows (Groceries/Restaurants/Bus categories, one uncategorized
+/// "Mystery Vendor" with no look-alike) plus the 019 fixture: one
+/// categorized `COFFEE SHOP A #3` in Groceries and a two-row uncategorized
+/// `COFFEE SHOP A #12` group — the same tokens, so the queue suggests
+/// Groceries for it (`#3`/`#12` are store numbers, dropped by similarity
+/// tokenizing).
+fn seed_coffee_rows(conn: &financi_db::rusqlite::Connection) {
+    seed_chart_rows(conn);
+    let (acct, import) = conn
+        .query_row(
+            "SELECT a.id, (SELECT id FROM imports WHERE account_id = a.id LIMIT 1) \
+             FROM accounts a LIMIT 1",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+        )
+        .unwrap();
+    let groceries: i64 = conn
+        .query_row(
+            "SELECT id FROM categories WHERE name = 'Groceries'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let mut line = 10i64;
+    let mut txn = |description: &str, cents: i64, category: Option<i64>| {
+        conn.execute(
+            "INSERT INTO transactions (account_id, import_id, source_line, raw_bytes,
+                                       row_hash, posted_date, amount_cents,
+                                       description_raw, category_id)
+             VALUES (?1, ?2, ?3, X'00', ?4, '2026-11-05', ?5, ?6, ?7)",
+            (
+                acct,
+                import,
+                line,
+                format!("suggest-hash-{line}"),
+                cents,
+                description,
+                category,
+            ),
+        )
+        .unwrap();
+        line += 1;
+    };
+    txn("COFFEE SHOP A #3", -400, Some(groceries));
+    txn("COFFEE SHOP A #12", -300, None);
+    txn("COFFEE SHOP A #12", -350, None);
+}
+
+/// Open the shell on the coffee fixture and show the queue page.
+fn open_coffee_queue(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Shell>) {
+    let (handle, shell) = open_shell(cx, seed_coffee_rows);
+    wait_until(cx, "2 queue groups", |cx| queue_len(&shell, cx) == 2);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::ToCategorize, cx)));
+    wait_until(cx, "queue applied", |cx| {
+        shell.read(cx).queue_view.read(cx).groups.len() == 2
+    });
+    draw_frame(cx, handle);
+    (handle, shell)
+}
+
+/// 019 AC3: the row's empty picker shows the suggestion (the sparkle
+/// overlay paints) and the row's Categorize is enabled without any pick;
+/// Categorize (the button path) accepts it and both rows land in the
+/// suggested category. AC5: the write's reload takes the group — and with
+/// it the suggestion — out of the snapshot.
+#[gpui::test]
+fn queue_suggestion_prefills_and_categorize_accepts(cx: &mut TestAppContext) {
+    let (handle, shell) = open_coffee_queue(cx);
+    assert!(
+        paints(cx, handle, "queue:suggestion:COFFEE SHOP A #12"),
+        "the row's empty picker shows the Groceries suggestion"
+    );
+    assert!(
+        paints(
+            cx,
+            handle,
+            "queue:categorize-state:COFFEE SHOP A #12:enabled"
+        ),
+        "the suggestion enables the row's Categorize"
+    );
+    assert!(
+        !paints(cx, handle, "queue:suggestion:Mystery Vendor"),
+        "a merchant with no categorized look-alike gets no suggestion"
+    );
+    assert!(
+        paints(cx, handle, "queue:categorize-state:Mystery Vendor:disabled"),
+        "and its row keeps the disabled button and the error-banner path"
+    );
+    // Categorize with no pick in the row: the suggestion is accepted.
+    queue_categorize(cx, handle, &shell, "COFFEE SHOP A #12".to_string());
+    let shell_gone = shell.clone();
+    wait_until(cx, "coffee group left the queue", move |cx| {
+        !shell_gone
+            .read(cx)
+            .catalog
+            .read(cx)
+            .snap
+            .queue
+            .iter()
+            .any(|g| g.merchant == "COFFEE SHOP A #12")
+    });
+    // 017 AC4: the counts wait for a page to be shown — the Rules visit
+    // runs the categorize's catch-up.
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Rules, cx)));
+    let groceries = cx.update(|cx| find_child(&shell, cx, "Groceries").unwrap());
+    let shell_cat = shell.clone();
+    // Groceries already held GROCER STORE and COFFEE SHOP A #3.
+    wait_until(cx, "both rows in Groceries", move |cx| {
+        shell_cat
+            .read(cx)
+            .cat_counts
+            .get(&groceries)
+            .copied()
+            .unwrap_or(0)
+            == 4
+    });
+}
+
+/// 019 AC3: picking another category overrides the suggestion — the
+/// overlay goes away the frame a pick lands, and Categorize writes the
+/// picked category, not the suggested one.
+#[gpui::test]
+fn queue_picking_overrides_suggestion(cx: &mut TestAppContext) {
+    let (handle, shell) = open_coffee_queue(cx);
+    assert!(
+        paints(cx, handle, "queue:suggestion:COFFEE SHOP A #12"),
+        "the suggestion shows before any pick"
+    );
+    let bus = cx.update(|cx| find_child(&shell, cx, "Bus").unwrap());
+    queue_pick(cx, handle, &shell, "COFFEE SHOP A #12", bus);
+    draw_frame(cx, handle);
+    assert!(
+        !paints(cx, handle, "queue:suggestion:COFFEE SHOP A #12"),
+        "the pick replaces the suggestion overlay"
+    );
+    assert!(
+        paints(
+            cx,
+            handle,
+            "queue:categorize-state:COFFEE SHOP A #12:enabled"
+        ),
+        "the pick alone keeps the row Categorize-enabled"
+    );
+    queue_categorize(cx, handle, &shell, "COFFEE SHOP A #12".to_string());
+    let shell_gone = shell.clone();
+    wait_until(cx, "coffee group left the queue", move |cx| {
+        !shell_gone
+            .read(cx)
+            .catalog
+            .read(cx)
+            .snap
+            .queue
+            .iter()
+            .any(|g| g.merchant == "COFFEE SHOP A #12")
+    });
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Rules, cx)));
+    let shell_cat = shell.clone();
+    // Bus held CITY BUS; the two rows landed here, not in Groceries —
+    // Groceries stays at its seeded two.
+    let groceries = cx.update(|cx| find_child(&shell, cx, "Groceries").unwrap());
+    wait_until(cx, "both rows in Bus", move |cx| {
+        shell_cat
+            .read(cx)
+            .cat_counts
+            .get(&bus)
+            .copied()
+            .unwrap_or(0)
+            == 3
+    });
+    cx.update(|cx| {
+        let s = shell.read(cx);
+        assert_eq!(
+            s.cat_counts.get(&groceries).copied().unwrap_or(0),
+            2,
+            "the suggested category got nothing"
+        );
+    });
+}
+
+// -- 019 T3: accept all suggestions ------------------------------------------
+
+/// 019 AC4: the header's "Accept N suggestions" categorizes every
+/// suggested row in one call, each into its own suggested category
+/// (Groceries for the coffee, Restaurants for the cafe) — after the
+/// two-click confirm (no modal), with one toast — and the button hides
+/// itself once N drops to 0.
+#[gpui::test]
+fn accept_all_suggestions_categorizes_each_row(cx: &mut TestAppContext) {
+    // The coffee fixture plus an uncategorized `CORNER CAFE #7` — the
+    // second suggestion (Restaurants, from CORNER CAFE), so the two
+    // accepted rows land in two *different* categories.
+    fn seed(conn: &financi_db::rusqlite::Connection) {
+        seed_chart_rows(conn);
+        let (acct, import) = conn
+            .query_row(
+                "SELECT a.id, (SELECT id FROM imports WHERE account_id = a.id LIMIT 1) \
+                 FROM accounts a LIMIT 1",
+                [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .unwrap();
+        let groceries: i64 = conn
+            .query_row(
+                "SELECT id FROM categories WHERE name = 'Groceries'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let mut line = 10i64;
+        let mut txn = |description: &str, cents: i64, category: Option<i64>| {
+            conn.execute(
+                "INSERT INTO transactions (account_id, import_id, source_line, raw_bytes,
+                                           row_hash, posted_date, amount_cents,
+                                           description_raw, category_id)
+                 VALUES (?1, ?2, ?3, X'00', ?4, '2026-11-05', ?5, ?6, ?7)",
+                (
+                    acct,
+                    import,
+                    line,
+                    format!("accept-hash-{line}"),
+                    cents,
+                    description,
+                    category,
+                ),
+            )
+            .unwrap();
+            line += 1;
+        };
+        txn("COFFEE SHOP A #3", -400, Some(groceries));
+        txn("COFFEE SHOP A #12", -300, None);
+        txn("COFFEE SHOP A #12", -350, None);
+        txn("CORNER CAFE #7", -900, None);
+    }
+
+    let (handle, shell) = open_shell(cx, seed);
+    wait_until(cx, "3 queue groups", |cx| queue_len(&shell, cx) == 3);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::ToCategorize, cx)));
+    wait_until(cx, "queue applied", |cx| {
+        shell.read(cx).queue_view.read(cx).groups.len() == 3
+    });
+    draw_frame(cx, handle);
+    assert!(
+        paints(cx, handle, "queue:accept-suggestions:2"),
+        "the header offers to accept the two suggestions"
+    );
+
+    // First click: arms the confirm, writes nothing (AC4's confirm,
+    // two-click per *Destructive actions* — no modal).
+    click(cx, handle, "queue:accept-suggestions:2");
+    assert!(
+        cx.update(|cx| shell.read(cx).queue_view.read(cx).accept_armed),
+        "the first click arms the button"
+    );
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).queue_view.read(cx).groups.len()),
+        3,
+        "arming categorizes nothing"
+    );
+    assert_eq!(
+        cx.update(|cx| last_toast(&shell, cx)),
+        None,
+        "arming says nothing"
+    );
+
+    // Second click: one bulk write, one toast, the suggested rows gone.
+    click(cx, handle, "queue:accept-suggestions:2");
+    wait_until(cx, "one toast", |cx| {
+        last_toast(&shell, cx) == Some(("Categorized 2 merchants".to_string(), false))
+    });
+    wait_until(cx, "one group left", |cx| queue_len(&shell, cx) == 1);
+
+    // Each row landed in its own suggested category: Groceries held
+    // GROCER STORE and COFFEE SHOP A #3, Restaurants held CORNER CAFE.
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Rules, cx)));
+    let groceries = cx.update(|cx| find_child(&shell, cx, "Groceries").unwrap());
+    let restaurants = cx.update(|cx| find_child(&shell, cx, "Restaurants").unwrap());
+    let shell_cat = shell.clone();
+    wait_until(cx, "the coffee rows in Groceries", move |cx| {
+        shell_cat
+            .read(cx)
+            .cat_counts
+            .get(&groceries)
+            .copied()
+            .unwrap_or(0)
+            == 4
+    });
+    let shell_cat = shell.clone();
+    wait_until(cx, "the cafe row in Restaurants", move |cx| {
+        shell_cat
+            .read(cx)
+            .cat_counts
+            .get(&restaurants)
+            .copied()
+            .unwrap_or(0)
+            == 2
+    });
+
+    // Back on the queue nothing is suggested anymore — the button is
+    // hidden, and no stale count paints.
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::ToCategorize, cx)));
+    wait_until(cx, "queue applied", |cx| {
+        shell.read(cx).queue_view.read(cx).groups.len() == 1
+    });
+    draw_frame(cx, handle);
+    assert!(
+        !paints(cx, handle, "queue:accept-suggestions:2"),
+        "the old button is gone"
+    );
+    assert!(
+        !paints(cx, handle, "queue:accept-suggestions:1"),
+        "N = 0 hides the action"
+    );
+}

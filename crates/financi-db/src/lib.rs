@@ -37,8 +37,8 @@ pub use overrides::{apply_rule_from_merchant, clear_override, set_category, set_
 
 pub mod queue;
 pub use queue::{
-    UncategorizedGroup, categorize_group, categorize_group_with_use, categorize_groups,
-    uncategorized_by_merchant,
+    Suggestion, UncategorizedGroup, categorize_group, categorize_group_with_use, categorize_groups,
+    categorize_merchants, suggest_categories, uncategorized_by_merchant,
 };
 
 pub mod recurring;

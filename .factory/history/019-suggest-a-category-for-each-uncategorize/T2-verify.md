@@ -1,0 +1,11 @@
+Verdict: PASS
+
+## AC check
+- AC3: ✅ `queue_suggestion_prefills_and_categorize_accepts` paints `queue:suggestion:COFFEE SHOP A #12`, asserts `categorize-state:...:enabled` with no pick, categorizes, and proves both rows landed in Groceries via `cat_counts == 4` (plus negative: Mystery Vendor no suggestion, disabled). `queue_picking_overrides_suggestion` proves the overlay hides on pick and rows land in Bus (3), Groceries untouched (2). Removing the `or_else` fallback, the `picked ||` clause, or the `has_pick` gating each fails a wait/paint assert — not tautological. Tooltip string `Suggested from {because}`, muted/italic/Sparkles at queue.rs:1335-1383.
+- AC5: ✅ `suggest_categories` runs inside `load_sections`' S_QUEUE block (catalog.rs:812-813, worker). `categorize_reloads_only_the_queue_and_counts` asserts the exact pair `[uncategorized_by_merchant, suggest_categories]` after one categorize; `five_consecutive_categorizes...` asserts the exact 10-query interleave. Rule edits emit RULES_TX ⊇ Transactions → S_QUEUE (`a_rule_edit...` contains-asserts `uncategorized_by_merchant`; the sibling query is in the same block).
+- Gate: `factory gate --item 19 --task 2` PASS (fmt/lint/test); full `financi` lib+bins run PASS incl. stay-green 018 tests (seeders have no categorized look-alikes — verified: seed_chart_rows' Mystery Vendor shares no tokens, seed_queue_thousands has zero categorized rows).
+- Scope: bulk path untouched; diff is the packet's five files; ~144 non-test lines.
+
+## Findings
+- [nit] `crates/financi/src/ui/queue.rs:1316,1359`: comment says "a listener-free overlay leaves the picker clickable underneath", but the overlay carries `.id(...)` (needed for the tooltip), which registers a hitbox — clicks over the suggestion text/icon (full trigger height, left ~half of the 200 px picker) don't open the Select. The packet explicitly accepted this swallowing; fix the misleading comment when convenient. Fix: reword comment.
+- [nit] `crates/financi/src/ui/queue.rs:841`: no test drives Enter (`categorize_focused`) accepting a suggestion — the new `pick_query.is_empty() &&` branch is protected only by 018's Enter tests, which use no-suggestion seeders. Scenario if it regressed: Enter on a suggested row silently does nothing. Fix: add an Enter-keys test on the coffee fixture.
