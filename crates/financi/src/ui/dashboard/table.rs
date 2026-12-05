@@ -412,14 +412,39 @@ impl TableDelegate for TxTable {
         } else {
             None
         };
-        // A paired row carries the link glyph on its description cell; the
-        // colour (hidden / income) carries over to the icon (4.2).
-        if col_ix == 2 && row.transfer_pair_id.is_some() {
-            let cell = h_flex()
-                .gap_1()
-                .items_center()
-                .child(IconName::Link)
-                .child(self.text(row_ix, col_ix));
+        // A paired row carries the link glyph on its description cell, and
+        // a row with an open flag a small flag icon (v1.2 AC8) whose
+        // tooltip is the flag's reason; the colour (hidden / income)
+        // carries over to the icons (4.2). The `.svg` name rides as a
+        // second literal so the selector walk (ui/tests/mod.rs) sees only
+        // the `dashboard:row-flag:{txn}:{}` pattern.
+        if col_ix == 2 && (row.transfer_pair_id.is_some() || row.has_open_flag) {
+            let txn = row.id;
+            let cell = h_flex().gap_1().items_center();
+            let cell = if row.has_open_flag {
+                let detail = row.flag_detail.clone().unwrap_or_else(|| "Flagged".into());
+                cell.child(
+                    div()
+                        .id(SharedString::from(format!("flag-{txn}")))
+                        .debug_selector(move || {
+                            format!("dashboard:row-flag:{txn}:{}", "icons/flag.svg")
+                        })
+                        .tooltip(move |window, cx| {
+                            let detail = detail.clone();
+                            Tooltip::element(move |_, _| div().child(detail.clone()))
+                                .build(window, cx)
+                        })
+                        .child(IconName::Flag),
+                )
+            } else {
+                cell
+            };
+            let cell = if row.transfer_pair_id.is_some() {
+                cell.child(IconName::Link)
+            } else {
+                cell
+            };
+            let cell = cell.child(self.text(row_ix, col_ix));
             match color {
                 Some(color) => cell.text_color(color).into_any_element(),
                 None => cell.into_any_element(),

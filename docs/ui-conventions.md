@@ -336,9 +336,10 @@ Dashboard.
 **Sidebar.** gpui-kit `Sidebar`, ~210 px, `sidebar` background, `border`
 right, not collapsible. Header: the app name only; no buttons. Items
 (`SidebarMenuItem`, Lucide icon, `.active` on the current page): Dashboard;
-*Organize*: To categorize, Categories, Rules, Transfers; *Data*: Imports.
-Items with work waiting (uncategorized transactions, open transfer reviews)
-show a count pill in their `suffix`, hidden at 0; there are no banners.
+*Organize*: To categorize, Categories, Rules, Transfers, Flags; *Data*:
+Imports. Items with work waiting (uncategorized transactions, open transfer
+reviews, open flags) show a count pill in their `suffix`, hidden at 0;
+there are no banners.
 Footer, `text_xs` muted, ellipsized with full-text tooltips: transaction
 count, database path (tooltip "Database: …"), build version (`git
 describe`).
@@ -541,6 +542,25 @@ From → To (`Institution · account` each side, ellipsized), Amount (right,
 `row_action_button` (tooltip "Unpair"). The sidebar pill counts only open
 reviews; the empty state reads "No transfers yet." and appears only when
 both sections are empty.
+
+**Flags.** (v1.2) One `DataList` grouped by kind — "Unusually large",
+"New merchant", "FX and fees" — header per kind only when non-empty, in
+that order; rows are Date (110 px), Merchant (ellipsized), Amount (right,
+120 px) and Reason (the detection detail, muted). Each row carries
+hover-revealed *Dismiss* and *Looks right* `ghost` `xsmall` buttons: the
+row leaves the list in the click's frame (optimistic) and the write
+follows; a failure puts it back. A header `Switch` *Show dismissed* adds
+dismissed flags to the list (confirmed never; the filter is local, no
+query). The header summary is "<N> to review" over open flags; the
+sidebar pill counts the same, hidden at 0. The empty state reads
+"No flags yet." A dashboard table row with an open flag carries a small
+Lucide `flag` icon left of its description, its tooltip the flag's
+reason ("Flagged" when the flag has none). Under the list a collapsible
+*Flag thresholds* section (chevron row over an `InlineForm`): "Large
+multiple" (labelled number input, 120 px) and "Fee keywords" (labelled
+comma list, flex) with **Save**; its first opening reads the stored
+settings into the draft and Save writes them back, applying to future
+imports only — flags already recorded stand.
 
 **Imports.** `PageHeader` actions: **Import CSV** (primary), **Undo**
 (two-click, newest import, disabled with no history), **Export**,

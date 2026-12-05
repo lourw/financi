@@ -1,0 +1,359 @@
+{
+  "version": 1,
+  "id": 2,
+  "slug": "flag-unusually-large-charges-new-merchan",
+  "title": "Flag unusually large charges, new merchants, and FX and fees (v1.2)",
+  "kind": "feat",
+  "scope": "flags",
+  "priority": 3,
+  "status": "merged",
+  "park_reason": "",
+  "base": "18a0a9a2edb00fe5b08d53fdd41cbb19fe00996d",
+  "created": 1795849574.8470776,
+  "updated": 1796450018.5320837,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Add detect_flags with settings-backed thresholds, run after import",
+      "covers": "AC1,AC2,AC3",
+      "deps": "",
+      "status": "verified",
+      "sha": "0160ec325a25adf891eaf1350629fbb3a8fa9d53",
+      "note": "detect_flags implemented with settings-backed thresholds, wired after pairing at both import sites; 11 new tests, full gate PASS.",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Add detect_all_flags one-time upgrade run",
+      "covers": "AC4",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "1b14c59e10f64fd90551a910dcdc250eaa2515ed",
+      "note": "detect_all_flags backfills 90 days (large/fx_fee only, never new_merchant) once on open via flags.backfilled; 3 new tests + wired T1's orphaned test module (3 stale assertions fixed); gate PASS (fmt/lint/test).",
+      "fixes": 0
+    },
+    {
+      "n": 3,
+      "title": "Add flag queries and actions through DbWorker with a FLAGS change domain",
+      "covers": "AC5",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "bc8c8b6048b8b56ad4986f02f33b0b0e1d2427ad",
+      "note": "Flag queries/actions added in flags.rs and exported; Domain::Flags/Domains::FLAGS/ALL=0b1111_1111 wired in catalog.rs; 4 new tests green, full gate PASS (report notes `factory fmt` is missing in this build).",
+      "fixes": 0
+    },
+    {
+      "n": 4,
+      "title": "Add the Flags page (grouped DataList, pill, optimistic Dismiss / Looks right, Show dismissed)",
+      "covers": "AC6,AC7",
+      "deps": "T3",
+      "status": "verified",
+      "sha": "344c2e3a5bab3543cfec906417cdb8f11f0daecb",
+      "note": "Flags page, pill, optimistic Dismiss/Looks right and Show dismissed complete; fixed seed.rs clippy/fmt drift; gate PASS (format, lint, test).",
+      "fixes": 2
+    },
+    {
+      "n": 5,
+      "title": "Show a flag icon on flagged dashboard table rows",
+      "covers": "AC8",
+      "deps": "T3",
+      "status": "verified",
+      "sha": "ce99173f45fa6678e0d403dcd9e5db4388e9200b",
+      "note": "Open-flag icon + tooltip ride the table's row query (cols 11/12) into render_td; new flagged_row_shows_icon passes, gate PASS (format/lint/test).",
+      "fixes": 0
+    },
+    {
+      "n": 6,
+      "title": "Add the Flag thresholds settings section",
+      "covers": "AC9",
+      "deps": "T4",
+      "status": "verified",
+      "sha": "b0a872273079f3be2b2b550fd6c5a392d8f93374",
+      "note": "Flag thresholds section edits settings on first-open/save with no re-detection; test threshold_change_applies_to_next_import passes; gate PASS (format, lint, test).",
+      "fixes": 1
+    }
+  ],
+  "usage": {
+    "runs": 19,
+    "cost_usd": 0,
+    "secs": 18729.066358247,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1795849574.851284,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1795849574.8671763,
+      "kind": "doc",
+      "msg": "imported plan (6 tasks)"
+    },
+    {
+      "ts": 1795851055.7445517,
+      "kind": "doc",
+      "msg": "wrote spec"
+    },
+    {
+      "ts": 1795851150.0979059,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1795851150.1155984,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1795851150.1327794,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1795851150.1607294,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1795851150.1777813,
+      "task": 5,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1795851150.1984072,
+      "task": 6,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1795851150.4544215,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1796431287.1953077,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1796433454.2095222,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796433467.478148,
+      "task": 1,
+      "kind": "commit",
+      "msg": "0160ec32 4 files changed, 622 insertions(+)"
+    },
+    {
+      "ts": 1796433843.1252325,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796433849.5114577,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796433849.5303054,
+      "task": 2,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi-db/src/lib.rs:215-245` → `crates/financi-db/src/lib.rs:232-262`"
+    },
+    {
+      "ts": 1796435094.5137756,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796435101.439353,
+      "task": 2,
+      "kind": "commit",
+      "msg": "1b14c59e 3 files changed, 301 insertions(+), 30 deletions(-)"
+    },
+    {
+      "ts": 1796435298.5012188,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796435303.392729,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796435516.5561762,
+      "task": 4,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/mod.rs:95-115` → `crates/financi/src/ui/mod.rs:96-116`"
+    },
+    {
+      "ts": 1796435516.5643783,
+      "task": 4,
+      "kind": "stale",
+      "msg": "auto-remapped `docs/ui-conventions.md:325-335` → `docs/ui-conventions.md:335-345`"
+    },
+    {
+      "ts": 1796435671.5007303,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796437425.9838428,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796437433.1018164,
+      "task": 3,
+      "kind": "commit",
+      "msg": "bc8c8b60 5 files changed, 242 insertions(+), 19 deletions(-)"
+    },
+    {
+      "ts": 1796437681.1608715,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796437687.940277,
+      "task": 3,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796439456.551894,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796441316.0667448,
+      "task": 4,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796443503.992257,
+      "task": 4,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796444017.7722332,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796444027.7100573,
+      "task": 4,
+      "kind": "commit",
+      "msg": "344c2e3a 9 files changed, 725 insertions(+), 21 deletions(-)"
+    },
+    {
+      "ts": 1796444340.039922,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796444346.4661396,
+      "task": 4,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796445699.607762,
+      "task": 5,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796446656.6666846,
+      "task": 5,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796446662.9240894,
+      "task": 5,
+      "kind": "commit",
+      "msg": "ce99173f 6 files changed, 139 insertions(+), 14 deletions(-)"
+    },
+    {
+      "ts": 1796447056.8475702,
+      "task": 5,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796447062.8428547,
+      "task": 5,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796449231.8424857,
+      "task": 6,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796449484.4500809,
+      "task": 6,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796449488.477151,
+      "task": 6,
+      "kind": "commit",
+      "msg": "b0a87227 4 files changed, 341 insertions(+), 9 deletions(-)"
+    },
+    {
+      "ts": 1796449840.1315637,
+      "task": 6,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796449846.1569533,
+      "task": 6,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796449846.1597254,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796450014.0139577,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1796450018.5333238,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

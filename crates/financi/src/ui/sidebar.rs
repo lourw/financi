@@ -154,6 +154,35 @@ impl Shell {
         } else {
             transfers
         };
+        // v1.2: Flags pill: the number of open flags (AC6), hidden at 0
+        // — same builder as the Transfers pill, off the same snapshot.
+        let flag_count = self
+            .catalog
+            .read(cx)
+            .snap
+            .flags
+            .iter()
+            .filter(|f| f.status == "open")
+            .count();
+        let flags = self.nav_item("Flags", IconName::Flag, Page::Flags, cx);
+        let flags = if flag_count > 0 {
+            let count = flag_count as i64;
+            flags.suffix(move |_, _| {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .min_w(px(20.))
+                    .px_1()
+                    .rounded(px(8.))
+                    .text_xs()
+                    .bg(pill_bg)
+                    .text_color(pill_fg)
+                    .child(flow::count(count))
+            })
+        } else {
+            flags
+        };
         let imports = self.nav_item("Imports", IconName::Download, Page::Imports, cx);
 
         Sidebar::new("nav")
@@ -166,6 +195,7 @@ impl Shell {
             .child(NavItem::Item(Box::new(categories)))
             .child(NavItem::Item(Box::new(rules_nav)))
             .child(NavItem::Item(Box::new(transfers)))
+            .child(NavItem::Item(Box::new(flags)))
             .child(NavItem::Section("Data".into()))
             .child(NavItem::Item(Box::new(imports)))
             .footer(

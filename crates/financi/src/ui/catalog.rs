@@ -25,20 +25,22 @@ use financi_db::{DbError, QueryLog};
 /// [`Catalog::sections_for`] maps a report to the queries behind the
 /// columns.
 ///
-/// | | Accounts | Categories | Rules | Transactions | Imports | Transfers | Settings |
-/// |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-/// | **write** rule add / edit / delete / move | | | ● | ● | | | |
-/// | **write** set category, hide, unhide | | | | ● | | | |
-/// | **write** category add / rename / move / delete | | ● | ● | ● | | | |
-/// | **write** pair / unpair / transfer review | | | | ● | | ● | |
-/// | **write** new account (import panel) | ● | | | | | | |
-/// | **write** import, undo import, restore | ● | ● | ● | ● | ● | ● | ● |
-/// | **page** Dashboard | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ |
-/// | **page** To-categorize | | ✓ | ✓ | ✓ | | | |
-/// | **page** Categories | | ✓ | ✓ | ✓ | | | |
-/// | **page** Rules | | ✓ | ✓ | ✓ | | | |
-/// | **page** Transfers | | | | | ✓ | ✓ | |
-/// | **page** Imports | | | | | ✓ | | |
+/// | | Accounts | Categories | Rules | Transactions | Imports | Transfers | Settings | Flags |
+/// |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+/// | **write** rule add / edit / delete / move | | | ● | ● | | | | |
+/// | **write** set category, hide, unhide | | | | ● | | | | |
+/// | **write** category add / rename / move / delete | | ● | ● | ● | | | | |
+/// | **write** pair / unpair / transfer review | | | | ● | | ● | | |
+/// | **write** new account (import panel) | ● | | | | | | | |
+/// | **write** flag confirm / dismiss (v1.2) | | | | | | | | ● |
+/// | **write** import, undo import, restore | ● | ● | ● | ● | ● | ● | ● | ● |
+/// | **page** Dashboard | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | |
+/// | **page** To-categorize | | ✓ | ✓ | ✓ | | | | |
+/// | **page** Categories | | ✓ | ✓ | ✓ | | | | |
+/// | **page** Rules | | ✓ | ✓ | ✓ | | | | |
+/// | **page** Transfers | | | | | ✓ | ✓ | | |
+/// | **page** Imports | | | | | ✓ | | | |
+/// | **page** Flags | | | | | | | | ✓ |
 ///
 /// The dashboard's view settings are the one write that never travels
 /// through a report: they move only the dashboard's rows, chart and
@@ -56,6 +58,9 @@ pub(super) enum Domain {
     /// search, legend, month, drill-down, sort): they change only the
     /// dashboard's rows, chart and summary.
     Settings,
+    /// v1.2: the flags list. Detection after an import rides that import's
+    /// `ALL` report; confirm / dismiss writes report this domain alone.
+    Flags,
 }
 
 impl Domain {
@@ -68,11 +73,12 @@ impl Domain {
             Domain::Imports => 1 << 4,
             Domain::Transfers => 1 << 5,
             Domain::Settings => 1 << 6,
+            Domain::Flags => 1 << 7,
         }
     }
 }
 
-/// The set of [`Domain`]s a write touched: a bitset over the seven.
+/// The set of [`Domain`]s a write touched: a bitset over the eight.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Domains(u8);
 
@@ -84,7 +90,7 @@ impl Domains {
     pub(super) fn single(domain: Domain) -> Self {
         Self(domain.bit())
     }
-    pub(super) const ALL: Self = Self(0b0111_1111);
+    pub(super) const ALL: Self = Self(0b1111_1111);
     // The writer table's shorthands, spelled once.
     pub(super) const TX: Self = Self(Domain::Transactions.bit());
     pub(super) const RULES_TX: Self = Self(Domain::Rules.bit() | Domain::Transactions.bit());
@@ -93,6 +99,8 @@ impl Domains {
     pub(super) const TRANSFERS_TX: Self =
         Self(Domain::Transfers.bit() | Domain::Transactions.bit());
     pub(super) const SETTINGS: Self = Self(Domain::Settings.bit());
+    /// v1.2: what a flag confirm / dismiss reports.
+    pub(super) const FLAGS: Self = Self(Domain::Flags.bit());
     // The single-domain sets the page entities' `DEPENDS` (3.79) spell
     // with [`Domains::union`].
     pub(super) const IMPORTS: Self = Self(Domain::Imports.bit());
@@ -140,7 +148,8 @@ pub(super) const S_SIDEBAR: u16 = 1 << 3; // sidebar_counts
 pub(super) const S_QUEUE: u16 = 1 << 4; // uncategorized_by_merchant
 pub(super) const S_TRANSFERS: u16 = 1 << 5; // list_transfer_reviews
 pub(super) const S_IMPORTS: u16 = 1 << 6; // list_imports
-const S_ALL: u16 = 0x7F;
+pub(super) const S_FLAGS: u16 = 1 << 7; // list_flags
+const S_ALL: u16 = 0xFF;
 
 /// The reader dependency map (3.78): which sections a change to `domains`
 /// can invalidate. Over-fetching is fine where nothing forbids it (a
@@ -182,6 +191,10 @@ fn sections_for(domains: Domains) -> u16 {
         // View settings move the dashboard only, and that is the
         // dashboard loader's job now (3.56).
     }
+    if domains.contains(Domain::Flags) {
+        // v1.2: the flags list feeds the Flags page and its sidebar pill.
+        s |= S_FLAGS;
+    }
     s
 }
 
@@ -208,6 +221,10 @@ pub(super) struct Snapshot {
     /// unpaired transfer rows), loaded with the reviews on the same domain.
     pub transfers: Vec<TransferPair>,
     pub imports: Vec<ImportEntry>,
+    /// v1.2: the flags list — every status; the Flags page filters
+    /// (open always, dismissed behind its toggle, confirmed never), so
+    /// "Show dismissed" costs no query.
+    pub flags: Vec<FlagRow>,
 }
 
 /// What a reload finished with. `Shell` subscribes once and applies the
@@ -254,7 +271,7 @@ pub(super) struct Catalog {
     /// completion and land first. A result whose dispatch is older than
     /// what a bit has already applied is stale and must not write that
     /// bit; it may still write the rest.
-    applied_gen: [u64; 7],
+    applied_gen: [u64; 8],
     /// 3.85: `snap.rules` compiled once per rules reload, so render paths
     /// (the table's *Show rule* marker, the Rules page's test mode) match
     /// descriptions without recompiling patterns every frame. Same
@@ -298,7 +315,7 @@ impl Catalog {
             snap: Snapshot::default(),
             full_task: None,
             pending: 0,
-            applied_gen: [0; 7],
+            applied_gen: [0; 8],
             compiled: Rc::new(CompiledRules::new(&[])),
             patterns: Rc::new(HashMap::new()),
             rule_labels: Rc::new(HashMap::new()),
@@ -590,7 +607,7 @@ impl Catalog {
     /// already applied is stale (see [`Catalog::applied_gen`]).
     fn fresh(&mut self, sections: u16, generation: u64) -> u16 {
         let mut fresh_bits = 0;
-        for b in 0..7 {
+        for b in 0..8 {
             let bit = 1u16 << b;
             if sections & bit != 0 && self.applied_gen[b] < generation {
                 self.applied_gen[b] = generation;
@@ -690,6 +707,9 @@ impl Catalog {
         if sections & S_IMPORTS != 0 {
             self.snap.imports = s.imports;
         }
+        if sections & S_FLAGS != 0 {
+            self.snap.flags = s.flags;
+        }
     }
 
     /// 3.85 test hook: count a rebuild of one derived cache —
@@ -770,6 +790,11 @@ fn load_sections(
     if sections & S_IMPORTS != 0 {
         log.record("list_imports");
         snap.imports = list_imports(c)?;
+    }
+    if sections & S_FLAGS != 0 {
+        log.record("list_flags");
+        // Every status once; the Flags page filters locally (AC7).
+        snap.flags = list_flags(c, None)?;
     }
     Ok(snap)
 }

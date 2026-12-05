@@ -48,6 +48,7 @@ mod catalog;
 mod categories;
 mod category_picker;
 mod dashboard;
+mod flags;
 mod imports;
 mod page;
 mod perf;
@@ -489,6 +490,7 @@ const PAGE_NAMESPACES: &[&str] = &[
     "chart",
     "dashboard",
     "filters",
+    "flags",
     "history",
     "imports",
     "label",
@@ -1077,11 +1079,12 @@ fn page_switches_paint_only_the_current_page(cx: &mut TestAppContext) {
 
     // Everything a painted frame may reveal: the page-area selector and
     // two page-specific widgets. Exactly one page root may appear per frame.
-    const PAINTED: [&str; 5] = [
+    const PAINTED: [&str; 6] = [
         "page:page-dashboard",
         "page:page-queue",
         "page:page-categories",
         "page:page-rules",
+        "page:page-flags",
         // 3.65: the account checkbox's selector carries its checked state;
         // the seeded account is checked.
         "checkbox:account-1:checked",
@@ -1099,6 +1102,7 @@ fn page_switches_paint_only_the_current_page(cx: &mut TestAppContext) {
             Page::ToCategorize => vec!["page:page-queue"],
             Page::Categories => vec!["page:page-categories"],
             Page::Rules => vec!["page:page-rules"],
+            Page::Flags => vec!["page:page-flags"],
             Page::Transfers | Page::Imports => vec![],
         }
     };
@@ -1109,6 +1113,7 @@ fn page_switches_paint_only_the_current_page(cx: &mut TestAppContext) {
         Page::Categories,
         Page::Rules,
         Page::Transfers,
+        Page::Flags,
         Page::Imports,
         Page::Dashboard,
     ] {

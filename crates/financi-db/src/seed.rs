@@ -258,6 +258,55 @@ pub fn seed(conn: &mut Connection, end: NaiveDate, months: u32) -> Result<SeedSu
 
     let rules = RULES.len();
     let transactions = rows.len();
+
+    // v1.2 dev-seed: three open flags, one per kind (the spec's
+    // dev-seed note), so the Flags page has data before any import or
+    // detection run. Direct inserts, not `detect_flags`: the seed's
+    // rows arrive as one import, where detection would flag far more.
+    let (big_id, big_cents): (i64, i64) = tx.query_row(
+        "SELECT id, amount_cents FROM transactions
+          WHERE import_id = ?1 AND amount_cents < 0
+          ORDER BY amount_cents ASC, id DESC LIMIT 1",
+        [import_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let first_id: i64 = tx.query_row(
+        "SELECT id FROM transactions
+          WHERE import_id = ?1 AND merchant = 'TUNEBOX MUSIC'
+          ORDER BY posted_date DESC, id DESC LIMIT 1",
+        [import_id],
+        |r| r.get(0),
+    )?;
+    let fee_id: i64 = tx.query_row(
+        "SELECT id FROM transactions
+          WHERE import_id = ?1 AND merchant = 'EVERYTHING STORE'
+          ORDER BY posted_date DESC, id DESC LIMIT 1",
+        [import_id],
+        |r| r.get(0),
+    )?;
+    let usual = (big_cents.abs() * 10 / 34).max(100);
+    {
+        let flag = |txn: i64, kind: &str, detail: String| -> Result<()> {
+            tx.execute(
+                "INSERT INTO flags (transaction_id, kind, detail) VALUES (?1, ?2, ?3)",
+                params![txn, kind, detail],
+            )?;
+            Ok(())
+        };
+        let large_detail = format!("3.4× the usual ${}.{:02}", usual / 100, usual % 100);
+        flag(big_id, "large", large_detail)?;
+        flag(
+            first_id,
+            "new_merchant",
+            "First charge at TUNEBOX MUSIC".into(),
+        )?;
+        flag(
+            fee_id,
+            "fx_fee",
+            "Fee keyword \"foreign transaction\"".into(),
+        )?;
+    }
+
     tx.commit()?;
     Ok(SeedSummary {
         categories,

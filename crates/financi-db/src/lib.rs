@@ -23,6 +23,11 @@ pub mod categories;
 
 pub mod export;
 
+pub mod flags;
+pub use flags::{
+    FlagRow, detect_all_flags, detect_flags, list_flags, open_flag_count, set_flag_status,
+};
+
 pub mod import;
 
 pub mod master_csv;
@@ -132,6 +137,8 @@ pub enum DbError {
     UnknownRule(i64),
     #[error("no transaction with id {0}")]
     UnknownTransaction(i64),
+    #[error("no flag with id {0}")]
+    UnknownFlag(i64),
     #[error(
         "import {expected} is not the newest import for this account ({newest} is); \
          refresh the history and undo that one first"
@@ -198,6 +205,9 @@ pub fn open(path: &Path) -> Result<Connection> {
     // schema and run before anything else touches the data (3.66).
     repair::repair_misclassified_card_payments(&mut conn)?;
     repair::repair_row_hashes_from_bytes(&mut conn)?;
+    // One-time flag backfill over the last 90 days, large and fx_fee only
+    // (AC4); recorded in settings, so it runs at most once per database.
+    flags::detect_all_flags(&conn)?;
     // Undo journal (022): the TEMP triggers watch this writer connection;
     // the journal itself is per-session and always starts empty.
     undo::install(&conn)?;

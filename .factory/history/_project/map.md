@@ -11,17 +11,18 @@ exports into SQLite and shows spending. Product requirements: `plan.md`.
   Tests: `tests/*_fixtures.rs`, fixtures in `tests/fixtures/`.
 - `crates/financi-db/`: everything SQL. `src/lib.rs` (`open`, `open_in_memory`, `migrate`),
   one module per domain: `accounts categories rules overrides queue import transfers views
-  settings export master_csv repair`, `worker.rs` (`DbWorker`), `seed.rs` (feature
-  `dev-seed`). Migrations `migrations/0001`–`0006` (0001 frozen; add new numbered files).
+  settings export master_csv repair undo`, `worker.rs` (`DbWorker`), `seed.rs` (feature
+  `dev-seed`). Migrations `migrations/0001`–`0007` (0001 frozen; add new numbered files).
   Integration tests in `tests/` (`import.rs`, `export.rs`, `restore.rs`, `acceptance.rs`,
-  `perf_scale.rs`).
+  `perf_scale.rs`, `undo.rs`).
 - `crates/financi-db/src/views.rs`: dashboard queries. `ViewFilter` / `ViewNarrow` /
   `TxTableFilter`, shared WHERE builder `FilterSql`, `list_transactions_filtered`,
   `list_transactions_page`, `spend_by_category`, `monthly_summary`, `dashboard`.
 - `crates/financi/src/flow.rs`: GPUI-free helpers (formatting, import flow), unit-tested.
 - `crates/financi/src/ui/`: GPUI views. `mod.rs` = `Shell` (window root, pages, toasts),
-  `sidebar.rs`, `page.rs`, `widgets.rs` (shared components: `DataList`, `InlineForm`, ...),
-  `catalog.rs` (change domains / reload wiring), one module per page: `imports.rs`,
+  `sidebar.rs`, `page.rs`, `widgets.rs` (shared components: `DataList` — the virtualized
+  list + `DataListCache` — `InlineForm`, ...), `catalog.rs` (change domains / reload
+  wiring), one module per page: `imports.rs`,
   `queue.rs`, `transfers.rs`, `categories/`, `rules/`, `dashboard/` (dock: `dock.rs`,
   `dock_layout.rs`, panels in `dashboard/panels/{chart,stacked,summary,table}.rs`).
 - `crates/financi/src/ui/tests/`: headless UI tests, one module per page (or a directory
@@ -40,8 +41,10 @@ exports into SQLite and shows spending. Product requirements: `plan.md`.
 - New parser: copy `crates/financi-parsers/src/amex.rs` + its fixture test.
 - UI DB access: always through `DbWorker` (`crates/financi-db/src/worker.rs`), never a
   `Connection` in view code.
-- New dashboard panel: an entity like `ui/dashboard/panels/stacked.rs`, registered in the
-  dock layout (`ui/dashboard/dock_layout.rs`).
+- UI DB write the user should be able to take back: run it through `on_db_undoable`
+  (`ui/widgets.rs`) so it journals as one undo action (`crates/financi-db/src/undo.rs`)
+  for the toast Undo button and Ctrl+Z.
+- New dashboard panel: an entity like `ui/dashboard/panels/stacked.rs`, registered in the dock layout (`ui/dashboard/dock_layout.rs`).
 - New sidebar page: copy `ui/transfers.rs` + `ui/tests/transfers.rs`; nav in `ui/sidebar.rs`.
 - Element ids follow `page:thing:id` (enforced by `selectors_follow_the_page_thing_id_pattern`
   in `ui/tests/mod.rs`); button labels never end in an ellipsis.

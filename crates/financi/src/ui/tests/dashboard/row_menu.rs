@@ -19,6 +19,8 @@ fn browse_row(hidden: bool, paired: bool) -> TransactionRow {
         hidden,
         transfer_pair_id: paired.then_some(2),
         category_locked: false,
+        has_open_flag: false,
+        flag_detail: None,
     }
 }
 

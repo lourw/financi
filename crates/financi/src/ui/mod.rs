@@ -4,14 +4,15 @@
 //! The window is a [`Sidebar`] of pages and one page area, per
 //! `docs/ui-conventions.md` (*Window layout*). The pages live in sibling
 //! modules of this one (3.62): `widgets` (shared helpers and toasts),
-//! `sidebar`, `dashboard`, `queue`, `categories`, `rules`, `transfers`
-//! and `imports`.
+//! `sidebar`, `dashboard`, `queue`, `categories`, `rules`, `transfers`,
+//! `flags` (v1.2) and `imports`.
 
 mod catalog;
 mod categories;
 mod category_picker;
 mod dashboard;
 mod dashboard_filters;
+mod flags;
 mod imports;
 mod page;
 mod queue;
@@ -23,6 +24,7 @@ mod widgets;
 use self::categories::*;
 use self::category_picker::*;
 use self::dashboard::*;
+use self::flags::*;
 use self::imports::*;
 use self::page::{Cancel, PageEntity as _, PageEvent};
 use self::queue::*;
@@ -58,12 +60,12 @@ use financi_db::rules::{
 use financi_db::rules::{RuleMatchRow, RuleMatchStatus};
 use financi_db::settings::{self, DateRange};
 use financi_db::{
-    Account, CategorySpend, DbError, DbWorker, MonthlySummary, MonthlySummaryRow, TransferPair,
-    TransferReview, TxSort, TxSortColumn, TxTableFilter, ViewFilter, ViewNarrow,
+    Account, CategorySpend, DbError, DbWorker, FlagRow, MonthlySummary, MonthlySummaryRow,
+    TransferPair, TransferReview, TxSort, TxSortColumn, TxTableFilter, ViewFilter, ViewNarrow,
     apply_rule_from_merchant, count_transactions_filtered, create_account, list_accounts,
-    list_category_transactions, list_transactions_page, list_transfer_reviews, list_transfers,
-    monthly_summary, resolve_transfer_review, rusqlite::Connection, set_category, set_hidden,
-    sidebar_counts, spend_by_category, unpair_transaction,
+    list_category_transactions, list_flags, list_transactions_page, list_transfer_reviews,
+    list_transfers, monthly_summary, resolve_transfer_review, rusqlite::Connection, set_category,
+    set_flag_status, set_hidden, sidebar_counts, spend_by_category, unpair_transaction,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Scrollbar, ScrollbarMode};
@@ -104,6 +106,8 @@ pub enum Page {
     /// 3.28: find and organise the rules (D5).
     Rules,
     Transfers,
+    /// v1.2: the flags list (AC6).
+    Flags,
     Imports,
 }
 
@@ -118,6 +122,7 @@ impl Page {
             Page::Categories => "page-categories",
             Page::Rules => "page-rules",
             Page::Transfers => "page-transfers",
+            Page::Flags => "page-flags",
             Page::Imports => "page-imports",
         }
     }
@@ -210,6 +215,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", Cancel, Some("Categories")),
         KeyBinding::new("escape", Cancel, Some("Dashboard")),
         KeyBinding::new("escape", Cancel, Some("Transfers")),
+        KeyBinding::new("escape", Cancel, Some("Flags")),
         KeyBinding::new("escape", Cancel, Some("Imports")),
         KeyBinding::new("escape", Cancel, Some("Rules")),
         KeyBinding::new("escape", Cancel, Some("Queue")),
@@ -472,6 +478,8 @@ pub struct Shell {
     /// `Catalog`'s shared grouped items (see `RulesPage::cat_choices_held`);
     /// the shell no longer mirrors the last-fed `Rc`.
     transfers: Entity<TransfersPage>,
+    /// v1.2: the Flags page, an entity like the others.
+    flags: Entity<FlagsPage>,
     imports: Entity<ImportsPage>,
     _subs: Vec<Subscription>,
 }
@@ -497,6 +505,8 @@ impl Render for Shell {
             // 3.79: the extracted pages render themselves — the entity is
             // the element.
             Page::Transfers => self.transfers.clone().into_any_element(),
+            // v1.2: the Flags page renders itself.
+            Page::Flags => self.flags.clone().into_any_element(),
             Page::Imports => self.imports.clone().into_any_element(),
         };
         // 3.11: key the page area by the page. A switch to another page
@@ -571,6 +581,8 @@ impl Shell {
         let writes_blocked = Rc::new(Cell::new(false));
         let transfers = cx
             .new(|cx| TransfersPage::new(db.clone(), writes_blocked.clone(), catalog.clone(), cx));
+        let flags =
+            cx.new(|cx| FlagsPage::new(db.clone(), writes_blocked.clone(), &catalog, window, cx));
         let imports = cx.new(|cx| {
             ImportsPage::new(
                 db.clone(),
@@ -655,6 +667,9 @@ impl Shell {
         let queue_events = cx.subscribe_in(&queue_view, window, |this, _, ev, window, cx| {
             this.on_page_event(ev, window, cx);
         });
+        let flags_events = cx.subscribe_in(&flags, window, |this, _, ev, window, cx| {
+            this.on_page_event(ev, window, cx);
+        });
         // 3.80: the Categories page paints the shared rule rows from the
         // Rules page's state, so a page notify repaints the shell.
         let rules_paint = cx.observe(&rules_page, |_, _, cx| cx.notify());
@@ -685,6 +700,7 @@ impl Shell {
             categories_page,
             rules_page,
             transfers,
+            flags,
             imports,
             _subs: vec![
                 categories_events,
@@ -694,6 +710,7 @@ impl Shell {
                 rules_events,
                 rules_paint,
                 queue_events,
+                flags_events,
             ],
         };
         // 3.78: the one mapping. Every reload the catalog finishes lands
@@ -886,6 +903,8 @@ impl Shell {
         });
         self.transfers
             .update(cx, |p, cx| p.set_visible(page == Page::Transfers, cx));
+        self.flags
+            .update(cx, |p, cx| p.set_visible(page == Page::Flags, cx));
         self.categories_view.update(cx, |p, cx| {
             p.close_transient(cx);
             p.set_visible(page == Page::Categories, cx);

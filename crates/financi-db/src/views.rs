@@ -310,7 +310,12 @@ pub fn list_transactions_page(
     let mut sql = format!(
         "SELECT t.id, i.name || ' · ' || a.name, t.posted_date, t.description_raw, t.merchant,
                 c.name, t.amount_cents, t.category_id, t.hidden, t.transfer_pair_id,
-                t.category_locked
+                t.category_locked,
+                EXISTS(SELECT 1 FROM flags f
+                        WHERE f.transaction_id = t.id AND f.status = 'open'),
+                (SELECT f.detail FROM flags f
+                  WHERE f.transaction_id = t.id AND f.status = 'open'
+                  ORDER BY f.id LIMIT 1)
            FROM transactions t
            CROSS JOIN accounts a ON a.id = t.account_id
            CROSS JOIN institutions i ON i.id = a.institution_id
@@ -348,9 +353,11 @@ pub fn list_transactions_page(
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Maps one row of the shared table `SELECT` — the eleven columns starting
-/// `t.id, i.name || ' · ' || a.name, …` used by [`list_transactions_page`]
-/// and [`list_category_transactions`] — onto a [`TransactionRow`].
+/// Maps one row of the shared table `SELECT` — the thirteen columns starting
+/// `t.id, i.name || ' · ' || a.name, …` (the last two the AC8 flag probe:
+/// does the row have an open flag, and what is its reason) used by
+/// [`list_transactions_page`] and [`list_category_transactions`] — onto a
+/// [`TransactionRow`].
 fn tx_row(r: &rusqlite::Row<'_>) -> std::result::Result<TransactionRow, rusqlite::Error> {
     Ok(TransactionRow {
         id: r.get(0)?,
@@ -364,6 +371,8 @@ fn tx_row(r: &rusqlite::Row<'_>) -> std::result::Result<TransactionRow, rusqlite
         hidden: r.get(8)?,
         transfer_pair_id: r.get(9)?,
         category_locked: r.get(10)?,
+        has_open_flag: r.get(11)?,
+        flag_detail: r.get(12)?,
     })
 }
 
@@ -417,7 +426,12 @@ pub fn list_category_transactions(
     let mut stmt = conn.prepare(
         "SELECT t.id, i.name || ' · ' || a.name, t.posted_date, t.description_raw, t.merchant,
                 c.name, t.amount_cents, t.category_id, t.hidden, t.transfer_pair_id,
-                t.category_locked
+                t.category_locked,
+                EXISTS(SELECT 1 FROM flags f
+                        WHERE f.transaction_id = t.id AND f.status = 'open'),
+                (SELECT f.detail FROM flags f
+                  WHERE f.transaction_id = t.id AND f.status = 'open'
+                  ORDER BY f.id LIMIT 1)
            FROM transactions t
            CROSS JOIN accounts a ON a.id = t.account_id
            CROSS JOIN institutions i ON i.id = a.institution_id

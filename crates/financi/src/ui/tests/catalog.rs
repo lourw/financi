@@ -83,7 +83,7 @@ fn a_rule_edit_reloads_only_the_sections_it_touches(cx: &mut TestAppContext) {
 }
 
 /// The full reload — what launch and the import / undo / restore flows
-/// run — still loads every section: the nine catalog queries, including
+/// run — still loads every section: the ten catalog queries, including
 /// the history and the reviews the partial reloads leave alone, plus the
 /// dashboard's own load alongside (3.56).
 #[cfg(debug_assertions)]
@@ -109,6 +109,7 @@ fn a_full_reload_loads_every_section(cx: &mut TestAppContext) {
         "uncategorized_by_merchant",
         "list_transfer_reviews",
         "list_imports",
+        "list_flags",
         "list_transactions_page",
         "dashboard",
     ] {
@@ -266,4 +267,17 @@ fn caches_rebuild_only_when_their_inputs_change(cx: &mut TestAppContext) {
         "the rules reload rebuilt rules and labels ({r1}->{r2}, {l1}->{l2})"
     );
     assert_eq!(c2, c1, "a rules reload rebuilt the palette map");
+}
+
+/// v1.2 flags T3 (AC5): `Domains::ALL` — what import, undo import and
+/// restore report — must cover the new `Flags` domain, or flags an import
+/// just created would stay invisible to the shared state until some later
+/// unrelated write happened to dirty it.
+#[test]
+fn the_full_reload_covers_the_flags_domain() {
+    use crate::ui::catalog::{Domain, Domains};
+    assert!(
+        Domains::ALL.contains(Domain::Flags),
+        "Domains::ALL must include the Flags domain"
+    );
 }

@@ -678,3 +678,74 @@ fn a_filter_change_resets_the_table_to_the_first_page(cx: &mut TestAppContext) {
         assert!(!delegate.has_more(cx));
     });
 }
+
+/// AC8: a table row with an **open** flag paints a small flag icon before
+/// its description; a row whose only flag is dismissed paints none — the
+/// negative half is what pins `status = 'open'` in the row query.
+#[gpui::test]
+fn flagged_row_shows_icon(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| {
+        let acct = create_account(conn, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        conn.execute(
+            "INSERT INTO imports (account_id, parser_id, file_name, imported_at, header_raw,
+                                  encoding, has_bom, line_ending, trailing_newline, row_count)
+             VALUES (?1, 'amex', 'seed.csv', '2026-11-05', X'00', 'utf-8', 0, 'lf', 0, 2)",
+            [acct],
+        )
+        .unwrap();
+        let import = conn.last_insert_rowid();
+        let open = seed_txn(
+            conn,
+            import,
+            acct,
+            0,
+            "2026-11-05",
+            -90_000,
+            "NOODLE HOUSE 88",
+        );
+        let dismissed = seed_txn(conn, import, acct, 1, "2026-11-05", -2_500, "CORNER CAFE");
+        conn.execute(
+            "INSERT INTO flags (transaction_id, kind, detail)
+             VALUES (?1, 'large', '3.4× the usual $42.10')",
+            [open],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO flags (transaction_id, kind, detail, status)
+             VALUES (?1, 'fx_fee', 'Fee keyword \"interest\"', 'dismissed')",
+            [dismissed],
+        )
+        .unwrap();
+    });
+    wait_until(cx, "both rows in the table", |cx| {
+        table_rows(&shell, cx).len() == 2
+    });
+    let (flagged, plain) = cx.update(|cx| {
+        let rows = table_rows(&shell, cx);
+        let id = |description: &str| {
+            rows.iter()
+                .find(|r| r.description == description)
+                .expect("seeded row is in the table")
+                .id
+        };
+        (id("NOODLE HOUSE 88"), id("CORNER CAFE"))
+    });
+
+    draw_frame(cx, handle);
+    assert!(
+        paints(
+            cx,
+            handle,
+            leaked(format!("dashboard:row-flag:{flagged}:icons/flag.svg"))
+        ),
+        "the row with an open flag paints the flag icon"
+    );
+    assert!(
+        !paints(
+            cx,
+            handle,
+            leaked(format!("dashboard:row-flag:{plain}:icons/flag.svg"))
+        ),
+        "the row whose only flag is dismissed paints no icon"
+    );
+}

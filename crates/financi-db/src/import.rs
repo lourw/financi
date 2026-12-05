@@ -320,6 +320,10 @@ pub fn commit_import(
     // are matched before anything else can observe the import. Running it
     // after the replacements means pairing sees the final dates/amounts.
     crate::transfers::run_transfer_pairing(&tx)?;
+    // Flag detection (v1.2) follows pairing, in this same transaction:
+    // transfers are already marked, so they are never flagged, and the
+    // import's rows and flags become visible together.
+    crate::flags::detect_flags(&tx, import_id)?;
     tx.commit()?;
     Ok(ImportOutcome {
         import_id: Some(import_id),
@@ -586,6 +590,11 @@ pub fn undo_last_import(
     // unpaired row right away, and recomputing the reviews from scratch
     // means none is left pointing at a row this undo deleted.
     crate::transfers::run_transfer_pairing(&tx)?;
+    // Detection follows pairing at every import-commit site (v1.2). Here
+    // it finds nothing: this import's rows — and their flags — are gone
+    // with the `imports` DELETE above, and restored replacements keep
+    // their original import, where they were detected on their own import.
+    crate::flags::detect_flags(&tx, import_id)?;
     tx.commit()?;
     Ok(Some(UndoneImport {
         import_id,
@@ -977,6 +986,13 @@ pub struct TransactionRow {
     /// import (a built-in card payment), so rules never move the row. The
     /// dashboard menu reads it to disable *Show rule* (3.29).
     pub category_locked: bool,
+    /// The row carries an *open* flag (v1.2 AC8) — the dashboard table
+    /// paints a small flag icon before its description. Only the table's
+    /// queries fill this; other readers leave it `false`.
+    pub has_open_flag: bool,
+    /// The open flag's reason (`flags.detail`), the flag icon's tooltip;
+    /// `None` shows a generic one.
+    pub flag_detail: Option<String>,
 }
 
 /// Transactions newest first, optionally for one account. Hidden rows are
@@ -1009,6 +1025,10 @@ pub fn list_transactions(
             hidden: r.get(8)?,
             transfer_pair_id: r.get(9)?,
             category_locked: r.get(10)?,
+            // Only the dashboard table's queries (views.rs) carry the flag
+            // columns; this plain listing never paints the row icon.
+            has_open_flag: false,
+            flag_detail: None,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
