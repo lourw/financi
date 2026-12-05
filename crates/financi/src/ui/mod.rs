@@ -54,7 +54,9 @@ use financi_db::import::{
     CommitOptions, ImportEntry, TransactionRow, commit_import, list_imports, plan_import,
     undo_last_import,
 };
-use financi_db::queue::{UncategorizedGroup, categorize_group_with_use, uncategorized_by_merchant};
+use financi_db::queue::{
+    UncategorizedGroup, categorize_group_with_use, categorize_groups, uncategorized_by_merchant,
+};
 use financi_db::rules::{
     PatternPreview, RuleUse, add_rule_with_use, delete_rule_with_use, list_rules,
     move_rules_with_use, preview_pattern_matches, rule_matches, rule_use_stats,
@@ -233,6 +235,22 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", Cancel, Some("Imports")),
         KeyBinding::new("escape", Cancel, Some("Rules")),
         KeyBinding::new("escape", Cancel, Some("Queue")),
+    ]);
+    // 018 AC1/AC2: the queue page's row keyboard — ↑/↓ and j/k move the
+    // focused row, Enter/Space categorizes it with its picker's pick. On
+    // the "Queue" context, so they fire only while the queue page (or a
+    // descendant) holds focus.
+    cx.bind_keys([
+        KeyBinding::new("up", QueueUp, Some("Queue")),
+        KeyBinding::new("k", QueueUp, Some("Queue")),
+        KeyBinding::new("down", QueueDown, Some("Queue")),
+        KeyBinding::new("j", QueueDown, Some("Queue")),
+        KeyBinding::new("enter", QueueOpenPicker, Some("Queue")),
+        KeyBinding::new("space", QueueOpenPicker, Some("Queue")),
+        // 018 AC4: Shift+↑/↓ extend the checked selection from the
+        // focused row; Escape already arrives as `Cancel` above.
+        KeyBinding::new("shift-up", QueueSelectUp, Some("Queue")),
+        KeyBinding::new("shift-down", QueueSelectDown, Some("Queue")),
     ]);
     // ⌘ shortcuts for the file actions (3.7); `cmd` is ⌘ on macOS and
     // Super on Linux. The same actions reach the user through the

@@ -276,7 +276,7 @@ pub struct RuleUse {
 /// pre-filter is a superset, never a miss. A regex rule has no SQL
 /// pre-filter: the unlocked rows are scanned against the *one* compiled
 /// regex instead of the whole rule set.
-fn apply_new_rule(tx: &Connection, rule_id: i64) -> Result<usize> {
+pub(crate) fn apply_new_rule(tx: &Connection, rule_id: i64) -> Result<usize> {
     let rule = fetch_rule(tx, rule_id)?;
     let rules = CompiledRules::new(&list_rules(tx)?);
     let pattern = CompiledPattern::new(&rule.pattern, rule.is_regex);

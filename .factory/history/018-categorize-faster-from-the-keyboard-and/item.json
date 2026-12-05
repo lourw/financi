@@ -1,0 +1,285 @@
+{
+  "version": 1,
+  "id": 18,
+  "slug": "categorize-faster-from-the-keyboard-and",
+  "title": "Categorize faster from the keyboard and in bulk",
+  "kind": "feat",
+  "scope": "queue",
+  "priority": 3,
+  "status": "merged",
+  "park_reason": "",
+  "base": "5ea5f846864aa2e59f1fd32871655b765fdaf345",
+  "created": 1795850319.542211,
+  "updated": 1796495993.366081,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Add bulk categorize_groups in financi-db",
+      "covers": "AC3",
+      "deps": "",
+      "status": "verified",
+      "sha": "314a3d27a0f8936faa5a088dc21d38285bf3081a",
+      "note": "categorize_groups added with single-transaction bulk write, incremental 017 applies, detect_recurring; 3 new tests; gate PASS.",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Keyboard focus row and type-to-pick on To categorize",
+      "covers": "AC1,AC2,AC5",
+      "deps": "",
+      "status": "verified",
+      "sha": "8470f9c1fad862a781fd4ac46f6a185ca9ef2908",
+      "note": "Added queue_arrow_keys_move_focus_scrolls_into_view (200-row queue, 50×down, focus selector paints off-screen row); implementation untouched; gate PASS (format, lint, test).",
+      "fixes": 0
+    },
+    {
+      "n": 3,
+      "title": "Row checkboxes and the bulk categorize bar",
+      "covers": "AC3,AC4,AC5",
+      "deps": "T1,T2",
+      "status": "verified",
+      "sha": "d69615a70e604702bf4a958d04bcb24918501538",
+      "note": "Row checkboxes + bulk bar (queue:bulk-*) with one categorize_groups write, one toast, one undo; docs updated; gate PASS (fmt, lint, test).",
+      "fixes": 0
+    },
+    {
+      "n": 4,
+      "title": "Shift+arrows extend the checked selection; Escape clears",
+      "covers": "AC4",
+      "deps": "T3",
+      "status": "verified",
+      "sha": "3f4f67596a18f5c68ae9dd130428208a82ca98c9",
+      "note": "Shift+↑/↓ extend the checked range via move_focus + Escape-clears in the Cancel handler; gate PASS (fmt/lint/test); rustfmt-vs-actions!-macro trailing-comma gotcha documented in the report.",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 22,
+    "cost_usd": 0,
+    "secs": 17241.238527637,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1795850319.543481,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1795850319.58564,
+      "kind": "doc",
+      "msg": "imported plan (3 tasks)"
+    },
+    {
+      "ts": 1795850319.5884526,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1796478749.5729375,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1796479281.2621264,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796479888.4746652,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796479892.9512255,
+      "task": 1,
+      "kind": "commit",
+      "msg": "314a3d27 3 files changed, 145 insertions(+), 3 deletions(-)"
+    },
+    {
+      "ts": 1796480122.0553217,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796480127.3231962,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796481721.8474696,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796485387.327859,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796485900.002381,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796485904.9099865,
+      "task": 2,
+      "kind": "commit",
+      "msg": "b2df23e0 4 files changed, 337 insertions(+), 4 deletions(-)"
+    },
+    {
+      "ts": 1796486604.833292,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796487701.4772708,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: verifier returned no VERDICT block"
+    },
+    {
+      "ts": 1796487923.301587,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796487927.9921792,
+      "task": 2,
+      "kind": "commit",
+      "msg": "265cd997 1 file changed, 5 insertions(+), 2 deletions(-)"
+    },
+    {
+      "ts": 1796490015.5224576,
+      "task": 2,
+      "kind": "task",
+      "msg": "blocked: still failing after 2 fix rounds: verifier returned no VERDICT block"
+    },
+    {
+      "ts": 1796490606.9241035,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796490643.6803753,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796490666.2057934,
+      "task": 4,
+      "kind": "task",
+      "msg": "added: Shift+arrows extend the checked selection; Escape clears"
+    },
+    {
+      "ts": 1796490666.2294722,
+      "task": 2,
+      "kind": "task",
+      "msg": "todo"
+    },
+    {
+      "ts": 1796490696.119814,
+      "kind": "item",
+      "msg": "rescoped: T2's block was a truncated verifier report over complete, green code — it now carries a minimal wrap-up packet with a bounded checklist; T3 was split into bulk-bar (T3) and selection-keys (T4) tasks, all ACs covered."
+    },
+    {
+      "ts": 1796490888.172171,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796490892.2062495,
+      "task": 2,
+      "kind": "commit",
+      "msg": "8470f9c1 1 file changed, 36 insertions(+)"
+    },
+    {
+      "ts": 1796491195.2431664,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796491200.7517757,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796493009.9607856,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796493015.0966477,
+      "task": 3,
+      "kind": "commit",
+      "msg": "d69615a7 4 files changed, 290 insertions(+), 5 deletions(-)"
+    },
+    {
+      "ts": 1796493383.8881583,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796493389.6847498,
+      "task": 3,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796495636.6904168,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796495643.1122768,
+      "task": 4,
+      "kind": "commit",
+      "msg": "3f4f6759 4 files changed, 152 insertions(+), 7 deletions(-)"
+    },
+    {
+      "ts": 1796495896.9739747,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796495900.7321267,
+      "task": 4,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796495900.734841,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796495990.4880636,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1796495993.3673797,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

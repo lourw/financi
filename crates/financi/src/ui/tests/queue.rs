@@ -1911,3 +1911,309 @@ fn the_queue_categorize_reload_takes_the_counts_from_the_write(cx: &mut TestAppC
         );
     });
 }
+
+// -------------------------------------- 018: keyboard focus and type-to-pick
+
+/// 018 AC1: the queue opens with the first row focused (the focused row
+/// paints `queue:row-focus:<merchant>`), and ↑/↓ — and j/k — move the
+/// focus, clamped at both ends.
+#[gpui::test]
+fn queue_arrow_keys_move_focus(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| seed_queue_thousands(conn, 5));
+    wait_until(cx, "5 queue groups", |cx| queue_len(&shell, cx) == 5);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::ToCategorize, cx)));
+    wait_until(cx, "queue applied", |cx| {
+        shell.read(cx).queue_view.read(cx).groups.len() == 5
+    });
+    draw_frame(cx, handle);
+    let m = cx.update(|cx| {
+        shell
+            .read(cx)
+            .queue_view
+            .read(cx)
+            .groups
+            .iter()
+            .map(|g| g.merchant.clone())
+            .collect::<Vec<_>>()
+    });
+    // Focus the page root — what showing the page does for a user.
+    let root = cx.update(|cx| shell.read(cx).queue_view.read(cx).focus.clone());
+    with_window(cx, handle, |window, cx| window.focus(&root, cx));
+    let focused = |cx: &mut TestAppContext, ix: usize| {
+        draw_frame(cx, handle);
+        assert!(
+            paints(cx, handle, format!("queue:row-focus:{}", m[ix])),
+            "row {ix} paints focused"
+        );
+    };
+    focused(cx, 0); // the page opened on the first row
+    cx.simulate_keystrokes(handle, "down");
+    focused(cx, 1);
+    cx.simulate_keystrokes(handle, "j");
+    focused(cx, 2);
+    cx.simulate_keystrokes(handle, "up");
+    focused(cx, 1);
+    cx.simulate_keystrokes(handle, "k");
+    focused(cx, 0);
+    // Clamped at the ends: one more up stays on the first row.
+    cx.simulate_keystrokes(handle, "up");
+    focused(cx, 0);
+}
+
+/// 018 AC1: the focus stays scrolled into view — 50 rows down a 200-row
+/// queue, the focused row paints its selector. Rows outside the viewport
+/// are virtualized away and paint nothing, so this only passes because
+/// `move_focus` scrolls the row in.
+#[gpui::test]
+fn queue_arrow_keys_move_focus_scrolls_into_view(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| seed_queue_thousands(conn, 200));
+    wait_until(cx, "200 queue groups", |cx| queue_len(&shell, cx) == 200);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::ToCategorize, cx)));
+    wait_until(cx, "queue applied", |cx| {
+        shell.read(cx).queue_view.read(cx).groups.len() == 200
+    });
+    draw_frame(cx, handle);
+    let m = cx.update(|cx| {
+        shell
+            .read(cx)
+            .queue_view
+            .read(cx)
+            .groups
+            .iter()
+            .map(|g| g.merchant.clone())
+            .collect::<Vec<_>>()
+    });
+    // Focus the page root — what showing the page does for a user.
+    let root = cx.update(|cx| shell.read(cx).queue_view.read(cx).focus.clone());
+    with_window(cx, handle, |window, cx| window.focus(&root, cx));
+    for _ in 0..50 {
+        cx.simulate_keystrokes(handle, "down");
+    }
+    draw_frame(cx, handle);
+    assert!(
+        paints(cx, handle, format!("queue:row-focus:{}", m[50])),
+        "row 50 paints focused — scrolled into the viewport"
+    );
+}
+
+/// 018 AC2: typing letters on the focused row sets the first matching
+/// category on that row's picker; Enter categorizes the row at once and
+/// the focus moves on to the next row.
+#[gpui::test]
+fn queue_typing_picks_and_enter_categorizes_then_moves_on(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| seed_queue_thousands(conn, 3));
+    wait_until(cx, "3 queue groups", |cx| queue_len(&shell, cx) == 3);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::ToCategorize, cx)));
+    wait_until(cx, "queue applied", |cx| {
+        shell.read(cx).queue_view.read(cx).groups.len() == 3
+    });
+    draw_frame(cx, handle);
+    let child = cx.update(|cx| find_child(&shell, cx, "Groceries").unwrap());
+    let m = cx.update(|cx| {
+        shell
+            .read(cx)
+            .queue_view
+            .read(cx)
+            .groups
+            .iter()
+            .map(|g| g.merchant.clone())
+            .collect::<Vec<_>>()
+    });
+    let root = cx.update(|cx| shell.read(cx).queue_view.read(cx).focus.clone());
+    with_window(cx, handle, |window, cx| window.focus(&root, cx));
+    draw_frame(cx, handle);
+    assert!(
+        paints(cx, handle, format!("queue:row-focus:{}", m[0])),
+        "the first row opens focused"
+    );
+
+    // Typing the category name sets the focused row's pick.
+    {
+        let mut window = VisualTestContext::from_window(handle, cx);
+        window.simulate_input("gro");
+    }
+    draw_frame(cx, handle);
+    let picked = cx.update(|cx| {
+        shell
+            .read(cx)
+            .queue_view
+            .read(cx)
+            .picker(&m[0])
+            .expect("the row has a picker")
+            .read(cx)
+            .selected_value()
+            .copied()
+    });
+    assert_eq!(
+        picked,
+        Some(child),
+        "typing \"gro\" picked Food › Groceries"
+    );
+
+    // Enter categorizes the row and the focus moves on.
+    cx.simulate_keystrokes(handle, "enter");
+    let still = shell.clone();
+    let gone = m[0].clone();
+    wait_until(cx, "the categorized merchant left the queue", move |cx| {
+        still
+            .read(cx)
+            .queue_view
+            .read(cx)
+            .groups
+            .iter()
+            .all(|g| g.merchant != gone)
+    });
+    draw_frame(cx, handle);
+    assert!(
+        paints(cx, handle, format!("queue:row-focus:{}", m[1])),
+        "the focus moved to the next row"
+    );
+}
+
+/// 018 AC3: ticking three rows' checkboxes replaces the heading with the
+/// bulk bar ("N selected"); picking a category and clicking Categorize
+/// writes one merchant-name rule per merchant in one call, empties the
+/// queue and answers with one toast.
+#[gpui::test]
+fn queue_bulk_categorize_three_merchants(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| seed_queue_thousands(conn, 3));
+    wait_until(cx, "3 queue groups", |cx| queue_len(&shell, cx) == 3);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::ToCategorize, cx)));
+    wait_until(cx, "queue applied", |cx| {
+        shell.read(cx).queue_view.read(cx).groups.len() == 3
+    });
+    let child = cx.update(|cx| find_child(&shell, cx, "Groceries").unwrap());
+
+    // Tick all three rows' checkboxes.
+    for i in 0..3 {
+        click(
+            cx,
+            handle,
+            format!("checkbox:queue-sel-QUEUE MERCHANT {i:04}"),
+        );
+    }
+    draw_frame(cx, handle);
+    assert!(
+        paints(cx, handle, "queue:bulk-bar"),
+        "the bulk bar replaces the heading"
+    );
+    assert!(
+        paints(cx, handle, "queue:bulk-count:3"),
+        "the bar counts the selection: 3 selected"
+    );
+
+    // Pick the category in the bar's picker, as the popup's Confirm would.
+    with_window(cx, handle, |window, cx| {
+        shell.update(cx, |s, cx| {
+            s.queue_view.update(cx, |p, cx| {
+                let target = p.bulk_target.clone().expect("the bar builds its picker");
+                target.update(cx, |sel, cx| sel.set_selected_value(&child, window, cx));
+                cx.notify();
+            });
+        });
+    });
+    click(cx, handle, "queue:bulk-categorize");
+
+    // The one write empties the queue, and one toast reports it.
+    wait_until(cx, "the queue is empty", |cx| queue_len(&shell, cx) == 0);
+    assert_eq!(
+        cx.update(|cx| last_toast(&shell, cx)),
+        Some(("Categorized 3 merchants".to_string(), false)),
+        "one toast for the whole bulk write"
+    );
+
+    // One rule per merchant, pattern = the merchant's own name, read
+    // straight off the seeded connection through the worker.
+    let db = cx.update(|cx| shell.read(cx).db.clone());
+    let patterns = block_on(db.call(move |c| {
+        let mut stmt = c.prepare("SELECT pattern FROM category_rules ORDER BY pattern")?;
+        stmt.query_map([], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, financi_db::rusqlite::Error>>()
+    }))
+    .expect("the query job ran")
+    .expect("the rules query");
+    let want: Vec<String> = (0..3).map(|i| format!("QUEUE MERCHANT {i:04}")).collect();
+    assert_eq!(patterns, want, "one merchant-name rule per merchant");
+}
+
+/// 018 AC4: Shift+↑/↓ moves the focus like ↑/↓ and extends the checked
+/// range from the old focused row to the new one — extend, never uncheck.
+/// Escape clears the selection (and with it the bulk bar).
+#[gpui::test]
+fn queue_shift_arrows_extend_selection(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| seed_queue_thousands(conn, 5));
+    wait_until(cx, "5 queue groups", |cx| queue_len(&shell, cx) == 5);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::ToCategorize, cx)));
+    wait_until(cx, "queue applied", |cx| {
+        shell.read(cx).queue_view.read(cx).groups.len() == 5
+    });
+    draw_frame(cx, handle);
+    let m = cx.update(|cx| {
+        shell
+            .read(cx)
+            .queue_view
+            .read(cx)
+            .groups
+            .iter()
+            .map(|g| g.merchant.clone())
+            .collect::<Vec<_>>()
+    });
+    // Focus the page root — what showing the page does for a user.
+    let root = cx.update(|cx| shell.read(cx).queue_view.read(cx).focus.clone());
+    with_window(cx, handle, |window, cx| window.focus(&root, cx));
+    draw_frame(cx, handle);
+    // The page's checked selection, sorted (the set is keyed by merchant).
+    let checked = |cx: &mut TestAppContext| {
+        let mut v = cx.update(|cx| {
+            shell
+                .read(cx)
+                .queue_view
+                .read(cx)
+                .checked
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+        });
+        v.sort();
+        v
+    };
+
+    // Two Shift+↓ from the first row: the focus lands on row 2 and the
+    // checked range covers rows 0..=2.
+    cx.simulate_keystrokes(handle, "shift-down");
+    cx.simulate_keystrokes(handle, "shift-down");
+    draw_frame(cx, handle);
+    assert!(
+        paints(cx, handle, format!("queue:row-focus:{}", m[2])),
+        "Shift+↓ moves the focus like ↓"
+    );
+    let mut want: Vec<String> = m[0..=2].to_vec();
+    want.sort();
+    assert_eq!(checked(cx), want, "the checked range is rows 0..=2");
+
+    // Shift+↑ moves the focus back; extending never unticks — the
+    // 1..=2 range is already inside what is checked.
+    cx.simulate_keystrokes(handle, "shift-up");
+    draw_frame(cx, handle);
+    assert!(
+        paints(cx, handle, format!("queue:row-focus:{}", m[1])),
+        "Shift+↑ moves the focus like ↑"
+    );
+    assert_eq!(
+        checked(cx),
+        want,
+        "going back over already-checked rows unticks nothing"
+    );
+
+    // Escape clears the selection, and the bulk bar goes with it.
+    cx.simulate_keystrokes(handle, "escape");
+    draw_frame(cx, handle);
+    assert!(
+        checked(cx).is_empty(),
+        "Escape clears the checked selection"
+    );
+    assert!(
+        !paints(cx, handle, "queue:bulk-bar"),
+        "the bulk bar is gone once nothing is checked"
+    );
+}

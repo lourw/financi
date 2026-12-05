@@ -23,7 +23,8 @@ use rusqlite::Connection;
 
 use crate::DbError;
 use crate::Result;
-use crate::rules::{RuleUse, add_rule, rule_use_stats};
+use crate::categories::ensure_assignable;
+use crate::rules::{RuleUse, add_rule, apply_new_rule, rule_use_stats};
 
 /// One queue entry: every uncategorized transaction of one merchant.
 /// `total_cents` is the signed sum (negative = money out), never absolute.
@@ -164,6 +165,57 @@ pub fn categorize_group_with_use(
     let rule_id = categorize_group(conn, merchant, pattern, is_regex, category_id)?;
     let rule_use = rule_use_stats(conn)?;
     Ok((rule_id, rule_use))
+}
+
+/// Bulk categorize (018 AC3): one merchant-name substring rule per
+/// merchant in `merchants`, all written in a single transaction, like
+/// the Rules page Move bar's [`crate::rules::move_rules`] is one
+/// transaction for many rules. The target is validated once with
+/// [`ensure_assignable`]; any refusal rolls back everything. Each
+/// merchant gets its own name as a substring rule (`is_regex = 0`); a
+/// merchant that already has that *identical* rule (same pattern, same
+/// category) is skipped, never duplicated. After each inserted rule
+/// [`apply_new_rule`] re-evaluates only the rows that pattern can change
+/// (017's incremental apply — per rule in id order it stores exactly
+/// what a full `reapply_rules` would), and [`crate::recurring::detect_recurring`] runs
+/// once before the commit like every other rule-write site (v1.3).
+/// `add_rule` is deliberately not used inside the transaction: its own
+/// `unchecked_transaction` would issue a nested `BEGIN` and fail.
+/// Returns the number of rules created.
+pub fn categorize_groups(
+    conn: &Connection,
+    merchants: &[String],
+    category_id: i64,
+) -> Result<usize> {
+    let tx = conn.unchecked_transaction()?;
+    ensure_assignable(&tx, category_id)?;
+    let mut created = 0usize;
+    for merchant in merchants {
+        let merchant = merchant.trim();
+        if merchant.is_empty() {
+            return Err(DbError::EmptyRulePattern);
+        }
+        let identical: bool = tx.query_row(
+            "SELECT EXISTS (
+                SELECT 1 FROM category_rules
+                 WHERE pattern = ?1 AND is_regex = 0 AND category_id = ?2
+             )",
+            (merchant, category_id),
+            |r| r.get(0),
+        )?;
+        if identical {
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO category_rules (pattern, is_regex, category_id) VALUES (?1, 0, ?2)",
+            (merchant, category_id),
+        )?;
+        apply_new_rule(&tx, tx.last_insert_rowid())?;
+        created += 1;
+    }
+    crate::recurring::detect_recurring(&tx)?;
+    tx.commit()?;
+    Ok(created)
 }
 
 /// Does `pattern` match at least one of the group's transactions — the
@@ -690,5 +742,94 @@ mod tests {
 
         categorize_group(&conn, "CAFÉ", None, false, cat).unwrap();
         assert_eq!(category_of(&conn, row), Some(cat));
+    }
+
+    // -- 018 AC3: the queue's bulk categorize (checkboxes + one call).
+
+    #[test]
+    fn categorize_groups_categorizes_three_merchants_in_one_call() {
+        let conn = open_in_memory().unwrap();
+        let cat = child_category(&conn, "Bulk");
+        let coffee = add_tx(&conn, "COFFEE    VANCOUVER BC", -450, "2026-10-31");
+        let bistro = add_tx(&conn, "BISTRO  VANCOUVER", -3000, "2026-10-20");
+        let grocer = add_tx(&conn, "GROCERY  METROTOWN", -7500, "2026-11-01");
+        let stayed = add_tx(&conn, "HOTEL  DOWNTOWN", -12000, "2026-11-04");
+
+        let created = categorize_groups(
+            &conn,
+            &["COFFEE".into(), "BISTRO".into(), "GROCERY".into()],
+            cat,
+        )
+        .unwrap();
+        assert_eq!(created, 3, "one rule per merchant");
+        assert_eq!(category_of(&conn, coffee), Some(cat));
+        assert_eq!(category_of(&conn, bistro), Some(cat));
+        assert_eq!(category_of(&conn, grocer), Some(cat));
+        assert_eq!(category_of(&conn, stayed), None, "unchecked merchants stay");
+
+        let listed = crate::rules::list_rules(&conn).unwrap();
+        let rules: Vec<(&str, bool, i64)> = listed
+            .iter()
+            .map(|r| (r.pattern.as_str(), r.is_regex, r.category_id))
+            .collect();
+        assert_eq!(
+            rules,
+            [
+                ("COFFEE", false, cat),
+                ("BISTRO", false, cat),
+                ("GROCERY", false, cat),
+            ],
+            "one substring rule per merchant, each named after its own merchant"
+        );
+    }
+
+    #[test]
+    fn categorize_groups_skips_identical_rules() {
+        let conn = open_in_memory().unwrap();
+        let cat = child_category(&conn, "Bulk");
+        add_tx(&conn, "COFFEE    VANCOUVER BC", -450, "2026-10-31");
+        categorize_group(&conn, "COFFEE", None, false, cat).unwrap();
+        let bistro = add_tx(&conn, "BISTRO  VANCOUVER", -3000, "2026-10-20");
+
+        let created = categorize_groups(&conn, &["COFFEE".into(), "BISTRO".into()], cat).unwrap();
+        assert_eq!(created, 1, "COFFEE already has the identical rule");
+        assert_eq!(category_of(&conn, bistro), Some(cat));
+        assert_eq!(
+            crate::rules::list_rules(&conn).unwrap().len(),
+            2,
+            "no duplicate rule was written"
+        );
+
+        // The same pattern for a different category is not the identical rule.
+        let other = child_category(&conn, "Other");
+        let created = categorize_groups(&conn, &["COFFEE".into()], other).unwrap();
+        assert_eq!(created, 1, "a different target is a different rule");
+    }
+
+    #[test]
+    fn categorize_groups_refusal_rolls_back_everything() {
+        let conn = open_in_memory().unwrap();
+        let cat = child_category(&conn, "Bulk");
+        let parent = create_parent(&conn, "Home", CategoryKind::Expense).unwrap();
+        let coffee = add_tx(&conn, "COFFEE    VANCOUVER BC", -450, "2026-10-31");
+        let bistro = add_tx(&conn, "BISTRO  VANCOUVER", -3000, "2026-10-20");
+
+        assert!(matches!(
+            categorize_groups(&conn, &["COFFEE".into(), "BISTRO".into()], parent).unwrap_err(),
+            DbError::ParentCategoryNotAssignable(name) if name == "Home"
+        ));
+        assert!(
+            crate::rules::list_rules(&conn).unwrap().is_empty(),
+            "the refusal wrote no rules"
+        );
+        assert_eq!(category_of(&conn, coffee), None);
+        assert_eq!(category_of(&conn, bistro), None);
+
+        // The refused database is unchanged and still usable.
+        assert_eq!(
+            categorize_groups(&conn, &["COFFEE".into(), "BISTRO".into()], cat).unwrap(),
+            2
+        );
+        assert_eq!(category_of(&conn, coffee), Some(cat));
     }
 }

@@ -2,6 +2,7 @@
 //! the shared `DataList` inside a `panel()` under a `page_header()`.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 
 use super::*;
 use crate::ui::page::{Cancel, PageEntity, PageEvent, watch_catalog};
@@ -25,11 +26,35 @@ const QUEUE_RULE_ACTION_W: f32 = 28.;
 /// untitled heading — the tooltip names the action, and the narrower
 /// column gives Merchant even more room at the minimum window.
 const QUEUE_CATEGORIZE_W: f32 = 32.;
+/// 018 AC3: the checkbox column first — the same 24 px Rules uses — and
+/// the bulk bar that replaces the heading while rows are checked, the
+/// same 32 px as the Rules Move bar.
+const QUEUE_SEL_W: f32 = 24.;
+const QUEUE_BULK_BAR_H: f32 = 32.;
+/// The bulk picker's placeholder, the Move bar's "Move rules to…"
+/// counterpart for categorizing many merchants at once.
+const QUEUE_BULK_TARGET_PH: &str = "Categorize to…";
 
 /// 3.83: how far outside the rendered range a picker survives a prune — a
 /// screenful (24 rows at 40 px), so scrolling back by less than a page
 /// never drops a row's picker or its pick.
 const QUEUE_PICKER_MARGIN: usize = 24;
+
+// 018: the queue's keyboard actions, bound in `ui::init` on the page's
+// own "Queue" key context — ↑/↓ and j/k move the row focus, Shift+↑/↓
+// extend the checked selection from it, Enter/Space categorizes the
+// focused row with its picker's pick. (Line comments: a
+// doc comment here is dropped by the `actions!` expansion.)
+actions!(
+    financi_queue,
+    [
+        QueueUp,
+        QueueDown,
+        QueueOpenPicker,
+        QueueSelectUp,
+        QueueSelectDown,
+    ]
+);
 
 /// The To-categorize page (3.83): the pending list grouped by merchant,
 /// the per-visible-row category pickers and the error banner. The list is
@@ -99,6 +124,26 @@ pub(super) struct QueuePage {
     pickers_need_items: bool,
     /// The banner text above the list.
     pub(super) error: Option<String>,
+    /// 018 AC1: the focused row's merchant — drawn `list_active`, carrying
+    /// the `queue:row-focus:<merchant>` selector, and the row ↑/↓, typing
+    /// and Enter act on. `apply` seeds it to the first row and repairs it
+    /// when the row leaves the queue; an empty list has no focus.
+    focused: Option<String>,
+    /// 018 AC2: the type-to-pick buffer — unmodified letters typed on the
+    /// page, matched against the category list for the focused row.
+    /// Cleared on a focus move and after a categorize.
+    pick_query: String,
+    /// 018 AC3: the merchants whose row checkboxes are ticked — the bulk
+    /// selection. `apply` unticks any that left the queue.
+    pub(super) checked: BTreeSet<String>,
+    /// 018 AC3: the bulk bar's category picker, built on first render like
+    /// a row picker (neither `new` nor `apply` has a window), with its
+    /// Confirm subscription (the Categorize button mirrors the pick).
+    pub(super) bulk_target: Option<Entity<SelectState<SubChoices>>>,
+    bulk_target_sub: Option<Subscription>,
+    /// 018 AC3: a bulk Categorize write is in flight — the button stays
+    /// disabled until it lands.
+    bulk_busy: bool,
     /// 3.21: the virtualized list's scroll handle, alive as long as the
     /// page (see the note on `tree_scroll` in 3.21).
     pub(super) scroll: VirtualListScrollHandle,
@@ -163,6 +208,16 @@ impl PageEntity for QueuePage {
             (cat.snap.queue.clone(), cat.cat_choices())
         };
         self.groups = groups;
+        // 018 AC1: the page opens focused — a focus that is missing or
+        // names a group that left the queue moves to the first row, and
+        // an empty list has none.
+        if self
+            .focused
+            .as_deref()
+            .is_none_or(|m| !self.groups.iter().any(|g| g.merchant == m))
+        {
+            self.focused = self.groups.first().map(|g| g.merchant.clone());
+        }
         // 011 T2: the groups changed — the next frame rebuilds the list's
         // items and the summary off the new generation.
         self.groups_gen += 1;
@@ -186,6 +241,10 @@ impl PageEntity for QueuePage {
         self.input_subs
             .borrow_mut()
             .retain(|merchant, _| self.inputs.borrow().contains_key(merchant.as_str()));
+        // 018 AC3: a merchant that left the queue unticks itself — the
+        // bulk bar only ever counts rows the list still shows.
+        self.checked
+            .retain(|merchant| current.contains(merchant.as_str()));
         // 3.19: re-set the survivors' items only when the category list
         // changed, not on every refresh — and 3.83: `set_items` needs a
         // window, so flag it and let `render` push the new items.
@@ -236,6 +295,12 @@ impl QueuePage {
             input_subs: RefCell::new(HashMap::new()),
             pickers_need_items: false,
             error: None,
+            focused: None,
+            pick_query: String::new(),
+            checked: BTreeSet::new(),
+            bulk_target: None,
+            bulk_target_sub: None,
+            bulk_busy: false,
             scroll: VirtualListScrollHandle::new(),
             painted_lo: Cell::new(0),
             painted_hi: Cell::new(0),
@@ -571,6 +636,208 @@ impl QueuePage {
         cx.notify();
     }
 
+    /// 018 AC3: the bulk bar's Categorize — one merchant-name rule per
+    /// checked merchant (each merchant's own name) in one DB call
+    /// ([`categorize_groups`], all-or-nothing), one toast, one undo step.
+    /// DECIDED: a full `Refresh` on success — the narrow
+    /// [`PageEvent::Categorized`] path needs per-rule `RuleUse` counts,
+    /// which `categorize_groups` does not return.
+    fn bulk_categorize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 5.3 review fix: refuse writes while an export/restore is in
+        // flight, and never run two bulk writes at once.
+        if self.writes_blocked.get() || self.bulk_busy {
+            return;
+        }
+        let Some(target) = self.bulk_target.clone() else {
+            return;
+        };
+        let Some(category_id) = target.read(cx).selected_value().copied() else {
+            return;
+        };
+        // The checked merchants in queue order.
+        let merchants: Vec<String> = self
+            .groups
+            .iter()
+            .filter(|g| self.checked.contains(&g.merchant))
+            .map(|g| g.merchant.clone())
+            .collect();
+        if merchants.is_empty() {
+            return;
+        }
+        let n = merchants.len();
+        self.bulk_busy = true;
+        cx.notify();
+        let db = self.db.clone();
+        // 022 T4: the journal label rides back with the action id.
+        let journal_label = format!("categorize {n} merchants");
+        let toast = format!("Categorized {n} merchants");
+        // 3.64: detached — a later action must not swallow this write.
+        cx.spawn_in(window, async move |this, cx| {
+            let result = on_db_undoable(&db, journal_label.clone(), move |c| {
+                categorize_groups(c, &merchants, category_id)
+            })
+            .await;
+            let _ = this.update_in(cx, |this, _window, cx| match result {
+                Ok((_, action)) => {
+                    cx.emit(PageEvent::Toast {
+                        message: toast,
+                        error: false,
+                        undo: Some((action, journal_label.into())),
+                    });
+                    // The queue reloads everything; the selection and the
+                    // busy flag retire with the write.
+                    this.checked.clear();
+                    this.bulk_busy = false;
+                    cx.emit(PageEvent::Refresh);
+                    cx.notify();
+                }
+                Err(e) => {
+                    // Nothing was written — keep the selection so the
+                    // user can retry, and report the refusal.
+                    this.bulk_busy = false;
+                    cx.emit(PageEvent::Toast {
+                        message: e,
+                        error: true,
+                        undo: None,
+                    });
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+    /// The move scrolls the row into view and drops the type-to-pick
+    /// buffer — the letters typed so far belong to the old row.
+    fn move_focus(&mut self, delta: i32, cx: &mut Context<Self>) {
+        if self.groups.is_empty() {
+            return;
+        }
+        let len = self.groups.len() as i32;
+        let at = self
+            .focused
+            .as_deref()
+            .and_then(|m| self.groups.iter().position(|g| g.merchant == m));
+        let next = match at {
+            Some(i) => (i as i32 + delta).clamp(0, len - 1) as usize,
+            None => {
+                if delta < 0 {
+                    len as usize - 1
+                } else {
+                    0
+                }
+            }
+        };
+        let merchant = self.groups[next].merchant.clone();
+        if self.focused.as_deref() == Some(merchant.as_str()) {
+            return;
+        }
+        self.focused = Some(merchant);
+        self.pick_query.clear();
+        self.scroll.scroll_to_item(next, ScrollStrategy::Center);
+        cx.notify();
+    }
+
+    /// 018 AC4: Shift+↑/↓ — move the focus exactly like ↑/↓ (clamped,
+    /// scrolled into view — the same [`Self::move_focus`]), then tick
+    /// every merchant from the old focused index to the new one,
+    /// inclusive. DECIDED: extend, never uncheck — repeated presses grow
+    /// the range, and Escape (the page's `Cancel` below) is the only
+    /// clear.
+    fn extend_selection(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let at = |this: &Self| {
+            this.focused
+                .as_deref()
+                .and_then(|m| this.groups.iter().position(|g| g.merchant == m))
+        };
+        let old = at(self);
+        self.move_focus(delta, cx);
+        let Some(new) = at(self) else { return };
+        let (lo, hi) = match old {
+            Some(o) => (o.min(new), o.max(new)),
+            // No focus before the move (empty → `move_focus` returned,
+            // still no focus → `at` is None; a seeded focus can't be
+            // missing here): tick just the landed row.
+            None => (new, new),
+        };
+        for g in &self.groups[lo..=hi] {
+            self.checked.insert(g.merchant.clone());
+        }
+        cx.notify();
+    }
+
+    /// 018 AC2: one unmodified letter typed on the page extends the query
+    /// and re-points the focused row's picker at the first category
+    /// matching it (`SubChoice::matches` — a parent name matches all of
+    /// its children). The popup stays closed — its open/search state is
+    /// private to gpui-component — so the pick showing in the row's
+    /// picker is the visible feedback; Enter categorizes with it.
+    fn type_to_pick(&mut self, ch: char, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(merchant) = self.focused.clone() else {
+            return;
+        };
+        self.pick_query.push(ch);
+        let query = self.pick_query.clone();
+        let pick = self
+            .catalog
+            .read(cx)
+            .cat_choices()
+            .iter()
+            .flat_map(|group| group.items.iter())
+            .find(|c| c.matches(&query))
+            .map(|c| c.id);
+        let picker = self.picker_for_row(&merchant, window, cx);
+        match pick {
+            Some(id) => picker.update(cx, |s, cx| s.set_selected_value(&id, window, cx)),
+            // No match: clear the pick, so Enter on a nonsense query
+            // does nothing rather than categorizing the last real one.
+            None => picker.update(cx, |s, cx| s.set_selected_index(None, window, cx)),
+        }
+        cx.notify();
+    }
+
+    /// 018 AC2: Enter/Space on the focused row categorizes it with the
+    /// picker's pick — the row's button path — and the focus moves on:
+    /// the group is gone, so the row below lands at the same index,
+    /// clamped at the end. With no pick nothing happens (the picker's
+    /// own `Confirm` stays a pick — 3.59/3.95 pick, then press the
+    /// button).
+    fn categorize_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(merchant) = self.focused.clone() else {
+            return;
+        };
+        let picked = self
+            .pickers
+            .borrow()
+            .get(&merchant)
+            .is_some_and(|p| p.read(cx).selected_value().is_some());
+        if !picked {
+            return;
+        }
+        let next = self
+            .groups
+            .iter()
+            .position(|g| g.merchant == merchant)
+            .and_then(|i| {
+                self.groups
+                    .get(i + 1)
+                    .or_else(|| self.groups.get(i.saturating_sub(1)))
+            })
+            .filter(|g| g.merchant != merchant)
+            .map(|g| g.merchant.clone());
+        let before = self.groups.len();
+        self.categorize_merchant(merchant, window, cx);
+        // Only move on if the paint actually took the group out. A
+        // synchronous no-op (writes blocked, no picker) leaves the list
+        // alone and focus stays; the 3.84 paint removes the group before
+        // the write resolves, so a write that fails later rolls the row
+        // back in *below* the moved-on focus.
+        if self.groups.len() < before {
+            self.focused = next;
+            self.pick_query.clear();
+        }
+        cx.notify();
+    }
+
     // -- Test-only views of the picker maps (3.91: they live behind
     // RefCells now; the long-queue tests read them through here).
     #[cfg(test)]
@@ -619,7 +886,9 @@ impl Render for QueuePage {
         if self.pickers_need_items {
             self.pickers_need_items = false;
             if let Some(items) = self.picker_items.clone() {
-                let pickers: Vec<_> = self.pickers.borrow().values().cloned().collect();
+                let mut pickers: Vec<_> = self.pickers.borrow().values().cloned().collect();
+                // 018 AC3: the bulk picker keeps its items too.
+                pickers.extend(self.bulk_target.clone());
                 for picker in pickers {
                     picker.update(cx, |s, cx| {
                         // 011 T1: push the same `Rc` into every picker.
@@ -664,6 +933,88 @@ impl Render for QueuePage {
             .unwrap_or_default();
         let header = page_header(cx, "To categorize", summary.clone(), Vec::new())
             .debug_selector(move || format!("queue:summary:{summary}"));
+        // 018 AC3: while rows are checked the bulk bar takes the heading
+        // slot — the Move bar's shape (Rules does exactly this): count,
+        // category picker, Categorize, Clear.
+        let heading: AnyElement = if self.checked.is_empty() {
+            header.into_any_element()
+        } else {
+            if self.bulk_target.is_none() {
+                // Built like a row picker (3.105's rule: nothing here
+                // needs a fresh entity every frame, and `new` has no
+                // window): once, on the first frame the bar shows.
+                let items = self
+                    .picker_items
+                    .clone()
+                    .unwrap_or_else(|| self.catalog.read(cx).cat_choices());
+                let target = cx.new(|cx| {
+                    SelectState::new(SubChoices::new(items), None, window, cx).searchable(true)
+                });
+                // The Categorize button mirrors the pick, as the row's
+                // button mirrors its picker (3.34).
+                let sub = cx.subscribe(&target, |_, _, ev: &SelectEvent<SubChoices>, cx| {
+                    if matches!(ev, SelectEvent::Confirm(_)) {
+                        cx.notify();
+                    }
+                });
+                self.bulk_target = Some(target);
+                self.bulk_target_sub = Some(sub);
+            }
+            let target = self.bulk_target.clone().unwrap();
+            let n_sel = self.checked.len();
+            // Disabled until the picker holds a pick and no write is in
+            // flight — the row buttons' rule, lifted to the bar.
+            let ready = target.read(cx).selected_value().is_some() && !self.bulk_busy;
+            h_flex()
+                .w_full()
+                .h(px(QUEUE_BULK_BAR_H))
+                .px_3()
+                .gap_2()
+                .items_center()
+                .flex_shrink_0()
+                .debug_selector(|| "queue:bulk-bar".into())
+                .child(
+                    div()
+                        .text_sm()
+                        .flex_shrink_0()
+                        .debug_selector(move || format!("queue:bulk-count:{n_sel}"))
+                        .child(format!("{n_sel} selected")),
+                )
+                .child(
+                    div()
+                        .w(px(240.))
+                        .flex_shrink_0()
+                        .debug_selector(|| "queue:bulk-target".into())
+                        .child(
+                            Select::new(&target)
+                                .menu_width(picker_menu_w)
+                                .placeholder(QUEUE_BULK_TARGET_PH),
+                        ),
+                )
+                .child(
+                    Button::new("queue-bulk-categorize")
+                        .label("Categorize")
+                        .primary()
+                        .flex_shrink_0()
+                        .disabled(!ready)
+                        .debug_selector(|| "queue:bulk-categorize".into())
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.bulk_categorize(window, cx)),
+                        ),
+                )
+                .child(
+                    Button::new("queue-bulk-clear")
+                        .label("Clear")
+                        .ghost()
+                        .flex_shrink_0()
+                        .debug_selector(|| "queue:bulk-clear".into())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.checked.clear();
+                            cx.notify();
+                        })),
+                )
+                .into_any_element()
+        };
         // 3.34: one bordered panel (D7: bordered, never filled) fills the
         // rest of the page and holds the list; the empty state is centered
         // inside it.
@@ -692,19 +1043,32 @@ impl Render for QueuePage {
             // 011 T2: the items and their size table come from the page's
             // cache — rebuilt only when the groups generation changes, so
             // a scroll frame shares both `Rc`s instead of rebuilding the
-            // whole Vec (AC3).
-            let (items, sizes) = self.items_cache.get_or_build(self.groups_gen, || {
+            // whole Vec (AC3). 018: focus rides on `selected`, so the
+            // fingerprint folds it in — `groups_gen` alone never notices
+            // a focus move. `DefaultHasher::new` is fixed-key, so the fp
+            // stays stable across frames while focus is unchanged (the
+            // scroll-reuse test below).
+            let fp = {
+                use std::hash::{Hash, Hasher};
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                (self.groups_gen, self.focused.as_deref()).hash(&mut hasher);
+                hasher.finish()
+            };
+            let (items, sizes) = self.items_cache.get_or_build(fp, || {
                 self.groups
                     .iter()
                     .enumerate()
                     .map(|(id, g)| DataItem::Row {
                         id,
-                        selected: false,
+                        selected: self.focused.as_deref() == Some(g.merchant.as_str()),
                         selector: format!("queue:row:{}", g.merchant),
                     })
                     .collect()
             });
             let columns = vec![
+                // 018 AC3: the checkbox column first, untitled like
+                // Rules' — the bar above names the action.
+                DataCol::new("", Col::Fixed(QUEUE_SEL_W), ColAlign::Left),
                 DataCol::new("Merchant", Col::Flex, ColAlign::Left),
                 DataCol::new("Total", Col::Fixed(QUEUE_TOTAL_W), ColAlign::Right),
                 DataCol::new("Category", Col::Fixed(QUEUE_PICKER_W), ColAlign::Left),
@@ -789,6 +1153,31 @@ impl Render for QueuePage {
                             // count and `flow::date_range` line the Dates
                             // column used to paint.
                             let n = g.count;
+                            // 018 AC3: the row's checkbox — the Rules cell
+                            // verbatim in shape: a wrapper that takes the
+                            // click (it must not move the row focus) and
+                            // the box that toggles the bulk selection.
+                            // 3.105: a plain widget, safe on the
+                            // measuring call.
+                            let is_checked = this.checked.contains(merchant.as_str());
+                            let sel_cell = div()
+                                .id(SharedString::from(format!("queue-selwrap-{merchant}")))
+                                .on_click(|_, _, cx| cx.stop_propagation())
+                                .child(
+                                    checkbox(SharedString::from(format!("queue-sel-{merchant}")))
+                                        .checked(is_checked)
+                                        .on_click(cx.listener({
+                                            let m = merchant.clone();
+                                            move |this, on: &bool, _, cx| {
+                                                if *on {
+                                                    this.checked.insert(m.clone());
+                                                } else {
+                                                    this.checked.remove(&m);
+                                                }
+                                                cx.notify();
+                                            }
+                                        })),
+                                );
                             let merchant_cell = div()
                                 .id(SharedString::from(format!("queue-merchant-{merchant}")))
                                 .w_full()
@@ -864,6 +1253,25 @@ impl Render for QueuePage {
                                                 .child(format!(" · {}", flow::count(n))),
                                         ),
                                 );
+                            // 018 AC1: the focused row's merchant cell
+                            // carries the focus selector on top of its
+                            // own (one debug selector per element, so
+                            // the marker rides on a wrapper).
+                            let merchant_cell: AnyElement =
+                                if this.focused.as_deref() == Some(merchant.as_str()) {
+                                    div()
+                                        .w_full()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .debug_selector({
+                                            let m = merchant.clone();
+                                            move || format!("queue:row-focus:{m}")
+                                        })
+                                        .child(merchant_cell)
+                                        .into_any_element()
+                                } else {
+                                    merchant_cell.into_any_element()
+                                };
                             let total_cell = div()
                                 .w_full()
                                 .debug_selector({
@@ -924,7 +1332,8 @@ impl Render for QueuePage {
                                     ))
                                 });
                             vec![
-                                ListCell::from(merchant_cell.into_any_element()),
+                                ListCell::from(sel_cell.into_any_element()),
+                                ListCell::from(merchant_cell),
                                 ListCell::from(total_cell.into_any_element()),
                                 ListCell::from(picker_cell.into_any_element()),
                                 ListCell::from(categorize_cell.into_any_element()),
@@ -965,9 +1374,60 @@ impl Render for QueuePage {
                     cx.notify();
                     return;
                 }
+                // 018 AC4: the checked selection unwinds before the
+                // page-level Escape — with rows checked, Escape clears
+                // them and stops there.
+                if !this.checked.is_empty() {
+                    this.checked.clear();
+                    cx.notify();
+                    return;
+                }
                 cx.propagate();
             }))
-            .child(header)
+            // 018 AC1/AC2: the keyboard row focus and Enter, bound on
+            // "Queue" in `ui::init`.
+            .on_action(cx.listener(|this, _: &QueueUp, _, cx| this.move_focus(-1, cx)))
+            .on_action(cx.listener(|this, _: &QueueDown, _, cx| this.move_focus(1, cx)))
+            // 018 AC4: Shift+↑/↓ extend the checked selection from the
+            // focused row.
+            .on_action(cx.listener(|this, _: &QueueSelectUp, _, cx| {
+                this.extend_selection(-1, cx)
+            }))
+            .on_action(cx.listener(|this, _: &QueueSelectDown, _, cx| {
+                this.extend_selection(1, cx)
+            }))
+            .on_action(cx.listener(|this, _: &QueueOpenPicker, window, cx| {
+                this.categorize_focused(window, cx)
+            }))
+            // 018 AC2: type-to-pick. Only unmodified single letters reach
+            // the buffer — the bound keys (↑↓ j k enter space) arrive as
+            // actions above, and keystrokes inside the picker popup or a
+            // row's pattern input belong to those widgets, not here.
+            .on_key_down({
+                let page = cx.entity();
+                move |ev: &KeyDownEvent, window, cx| {
+                    if ev.keystroke.modifiers.number_of_modifiers() != 0 {
+                        return;
+                    }
+                    let mut chars = ev.keystroke.key.chars();
+                    let ch = match chars.next() {
+                        Some(c) if c.is_alphabetic() && chars.next().is_none() => c,
+                        _ => return,
+                    };
+                    page.update(cx, |this, cx| this.type_to_pick(ch, window, cx));
+                }
+            })
+            .child(heading)
+            // 018 AC5: the page's keyboard-shortcut hint line.
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(muted)
+                    .debug_selector(|| "queue:hint".to_string())
+                    .child(
+                        "↑↓ move · type to pick a category · Enter categorizes · Shift+↑↓ select · Esc clears",
+                    ),
+            )
             .children(self.error.clone().map(|e| {
                 div()
                     .text_sm()

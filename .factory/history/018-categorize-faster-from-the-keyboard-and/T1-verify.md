@@ -1,0 +1,11 @@
+Verdict: PASS
+
+## AC check
+- AC3 (backend slice; checkboxes/bulk bar/toast are UI tasks): ✅ `categorize_groups` in queue.rs:185 writes one merchant-name substring rule per merchant (`is_regex = 0`, pattern = merchant's own trimmed name) in a single `unchecked_transaction`, mirroring `add_rule`'s shape: `ensure_assignable` once up front, per-rule `apply_new_rule` in id order (verified against 017's `apply_new_rule` at rules.rs:279: it recomputes winners over the full rule set, and a later rule cannot change rows it does not match, so per-rule applies = full reapply), `detect_recurring` before commit, `add_rule` not called inside the tx. Tests: `categorize_groups_categorizes_three_merchants_in_one_call` (asserts exact rule list: 3 patterns, non-regex, right category, untouched merchant stays None — would fail on a shared rule or regex flag), `categorize_groups_skips_identical_rules` (idempotence + different-category-is-a-different-rule), `categorize_groups_refusal_rolls_back_everything` (parent refusal, no rules left, DB still usable after). `factory test crates/financi-db/src/queue.rs` PASS; `factory gate --item 18 --task 1` PASS (fmt, lint, test).
+
+## Findings
+- [nit] `crates/financi-db/src/queue.rs:810`: the rollback test refuses via the up-front `ensure_assignable`, so nothing has been written when it fails — it proves "refusal writes nothing + connection reusable" but never exercises mid-transaction rollback (the only post-insert refusal is `EmptyRulePattern` from a whitespace merchant after earlier inserts). Behavior is correct (tx drop rolls back, same as `add_rule`), but a `["COFFEE", "  "]` case would actually prove partial-write rollback.
+- [nit] `crates/financi-db/src/queue.rs:198`: identical-rule skip compares `pattern = ?1` with BINARY collation, so an existing lowercase "coffee" rule does not suppress a new "COFFEE" rule (matching itself is case-insensitive). Matches the packet's "identical" wording; flag only if the UI can pass differently-cased merchant names.
+- [nit] Diff is 145 lines vs the packet's ~80; ~90 are the packet-requested tests, so production changes are in budget.
+
+No leftover debug code; `apply_new_rule` widened to `pub(crate)` exactly as the packet specified; no `categorize_groups_with_use` variant added.

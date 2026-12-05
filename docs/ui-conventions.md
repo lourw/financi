@@ -442,6 +442,24 @@ the row's Categorize, and a pattern matching none of the group's rows is
 refused with an error toast, the typed text kept for another try. The
 success toast names a rule that differs from the merchant ("Categorized
 <merchant> · rule: <pattern>"). Pickers become searchable (3.59).
+The queue is keyboard-driven (018): a muted `text_sm` hint line under the
+header reads "↑↓ move · type to pick a category · Enter categorizes ·
+Shift+↑↓ select · Esc clears".
+One row is focused (`list_active`, selector `queue:row-focus:<merchant>`),
+starting on the first row; ↑/↓ and j/k move it, scrolling it into view.
+Typing letters sets the focused row's picker to the first category matching
+the typed text (`SubChoice::matches`); the picker's visible pick is the
+feedback (no popup). Enter/Space categorizes the focused row with that pick
+and moves focus to the next row. Bulk (018): a 24 px checkbox column
+(untitled, like Rules') fronts the rows; with rows checked a bulk bar
+replaces the header — "N selected", a searchable category picker,
+**Categorize** (primary, disabled until the picker has a pick and no write
+is in flight) and **Clear** (ghost, empties the selection). Categorize
+creates one rule per merchant (each merchant's own name) in a single DB
+call — one undo step — and answers with one "Categorized N merchants"
+toast; a checked merchant that leaves the queue unticks itself. Shift+↑/↓
+grows the checked range from the focused row (extending never unticks),
+Escape clears it.
 
 **Categories.** `PageHeader` ("N categories · M subcategories", **New
 category** opening an `InlineForm`: name, "Category type", Cancel, Add
