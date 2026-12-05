@@ -25,22 +25,24 @@ use financi_db::{DbError, QueryLog};
 /// [`Catalog::sections_for`] maps a report to the queries behind the
 /// columns.
 ///
-/// | | Accounts | Categories | Rules | Transactions | Imports | Transfers | Settings | Flags |
-/// |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+/// | | Accounts | Categories | Rules | Transactions | Imports | Transfers | Settings | Flags | Recurring |
+/// |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
 /// | **write** rule add / edit / delete / move | | | ● | ● | | | | |
 /// | **write** set category, hide, unhide | | | | ● | | | | |
 /// | **write** category add / rename / move / delete | | ● | ● | ● | | | | |
 /// | **write** pair / unpair / transfer review | | | | ● | | ● | | |
 /// | **write** new account (import panel) | ● | | | | | | | |
-/// | **write** flag confirm / dismiss (v1.2) | | | | | | | | ● |
-/// | **write** import, undo import, restore | ● | ● | ● | ● | ● | ● | ● | ● |
+/// | **write** flag confirm / dismiss (v1.2) | | | | | | | | ● | |
+/// | **write** recurring ignore / confirm (v1.3) | | | | | | | | | ● |
+/// | **write** import, undo import, restore | ● | ● | ● | ● | ● | ● | ● | ● | ● |
 /// | **page** Dashboard | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | |
 /// | **page** To-categorize | | ✓ | ✓ | ✓ | | | | |
 /// | **page** Categories | | ✓ | ✓ | ✓ | | | | |
 /// | **page** Rules | | ✓ | ✓ | ✓ | | | | |
 /// | **page** Transfers | | | | | ✓ | ✓ | | |
 /// | **page** Imports | | | | | ✓ | | | |
-/// | **page** Flags | | | | | | | | ✓ |
+/// | **page** Flags | | | | | | | | ✓ | |
+/// | **page** Recurring | | | | ✓ | | | | | ✓ |
 ///
 /// The dashboard's view settings are the one write that never travels
 /// through a report: they move only the dashboard's rows, chart and
@@ -61,10 +63,14 @@ pub(super) enum Domain {
     /// v1.2: the flags list. Detection after an import rides that import's
     /// `ALL` report; confirm / dismiss writes report this domain alone.
     Flags,
+    /// v1.3: the recurring series list. Re-detection after an import rides
+    /// that import's `ALL` report; ignore / confirm writes report this
+    /// domain alone.
+    Recurring,
 }
 
 impl Domain {
-    const fn bit(self) -> u8 {
+    const fn bit(self) -> u16 {
         match self {
             Domain::Accounts => 1 << 0,
             Domain::Categories => 1 << 1,
@@ -74,13 +80,14 @@ impl Domain {
             Domain::Transfers => 1 << 5,
             Domain::Settings => 1 << 6,
             Domain::Flags => 1 << 7,
+            Domain::Recurring => 1 << 8,
         }
     }
 }
 
-/// The set of [`Domain`]s a write touched: a bitset over the eight.
+/// The set of [`Domain`]s a write touched: a bitset over the nine.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Domains(u8);
+pub(super) struct Domains(u16);
 
 impl Domains {
     pub(super) const NONE: Self = Self(0);
@@ -90,7 +97,7 @@ impl Domains {
     pub(super) fn single(domain: Domain) -> Self {
         Self(domain.bit())
     }
-    pub(super) const ALL: Self = Self(0b1111_1111);
+    pub(super) const ALL: Self = Self(0b1_1111_1111);
     // The writer table's shorthands, spelled once.
     pub(super) const TX: Self = Self(Domain::Transactions.bit());
     pub(super) const RULES_TX: Self = Self(Domain::Rules.bit() | Domain::Transactions.bit());
@@ -101,6 +108,8 @@ impl Domains {
     pub(super) const SETTINGS: Self = Self(Domain::Settings.bit());
     /// v1.2: what a flag confirm / dismiss reports.
     pub(super) const FLAGS: Self = Self(Domain::Flags.bit());
+    /// v1.3: what a recurring ignore / confirm reports.
+    pub(super) const RECURRING: Self = Self(Domain::Recurring.bit());
     // The single-domain sets the page entities' `DEPENDS` (3.79) spell
     // with [`Domains::union`].
     pub(super) const IMPORTS: Self = Self(Domain::Imports.bit());
@@ -149,7 +158,8 @@ pub(super) const S_QUEUE: u16 = 1 << 4; // uncategorized_by_merchant
 pub(super) const S_TRANSFERS: u16 = 1 << 5; // list_transfer_reviews
 pub(super) const S_IMPORTS: u16 = 1 << 6; // list_imports
 pub(super) const S_FLAGS: u16 = 1 << 7; // list_flags
-const S_ALL: u16 = 0xFF;
+pub(super) const S_RECURRING: u16 = 1 << 8; // list_recurring
+const S_ALL: u16 = 0x1FF;
 
 /// The reader dependency map (3.78): which sections a change to `domains`
 /// can invalidate. Over-fetching is fine where nothing forbids it (a
@@ -176,8 +186,9 @@ fn sections_for(domains: Domains) -> u16 {
     }
     if domains.contains(Domain::Transactions) {
         // Counts, rule uses, sidebar totals and the queue all read the
-        // transaction rows.
-        s |= S_CATEGORIES | S_RULES | S_SIDEBAR | S_QUEUE;
+        // transaction rows; the member charges the Recurring page lists
+        // under a focused series read them too.
+        s |= S_CATEGORIES | S_RULES | S_SIDEBAR | S_QUEUE | S_RECURRING;
     }
     if domains.contains(Domain::Imports) {
         s |= S_ALL;
@@ -194,6 +205,10 @@ fn sections_for(domains: Domains) -> u16 {
     if domains.contains(Domain::Flags) {
         // v1.2: the flags list feeds the Flags page and its sidebar pill.
         s |= S_FLAGS;
+    }
+    if domains.contains(Domain::Recurring) {
+        // v1.3: the series list feeds the Recurring page (no sidebar pill).
+        s |= S_RECURRING;
     }
     s
 }
@@ -225,6 +240,9 @@ pub(super) struct Snapshot {
     /// (open always, dismissed behind its toggle, confirmed never), so
     /// "Show dismissed" costs no query.
     pub flags: Vec<FlagRow>,
+    /// v1.3: the recurring series with their AC4 signals, computed
+    /// against the pinned clock at load time.
+    pub recurring: Vec<RecurringRow>,
 }
 
 /// What a reload finished with. `Shell` subscribes once and applies the
@@ -271,7 +289,7 @@ pub(super) struct Catalog {
     /// completion and land first. A result whose dispatch is older than
     /// what a bit has already applied is stale and must not write that
     /// bit; it may still write the rest.
-    applied_gen: [u64; 8],
+    applied_gen: [u64; 16],
     /// 3.85: `snap.rules` compiled once per rules reload, so render paths
     /// (the table's *Show rule* marker, the Rules page's test mode) match
     /// descriptions without recompiling patterns every frame. Same
@@ -315,7 +333,7 @@ impl Catalog {
             snap: Snapshot::default(),
             full_task: None,
             pending: 0,
-            applied_gen: [0; 8],
+            applied_gen: [0; 16],
             compiled: Rc::new(CompiledRules::new(&[])),
             patterns: Rc::new(HashMap::new()),
             rule_labels: Rc::new(HashMap::new()),
@@ -607,7 +625,7 @@ impl Catalog {
     /// already applied is stale (see [`Catalog::applied_gen`]).
     fn fresh(&mut self, sections: u16, generation: u64) -> u16 {
         let mut fresh_bits = 0;
-        for b in 0..8 {
+        for b in 0..16 {
             let bit = 1u16 << b;
             if sections & bit != 0 && self.applied_gen[b] < generation {
                 self.applied_gen[b] = generation;
@@ -710,6 +728,9 @@ impl Catalog {
         if sections & S_FLAGS != 0 {
             self.snap.flags = s.flags;
         }
+        if sections & S_RECURRING != 0 {
+            self.snap.recurring = s.recurring;
+        }
     }
 
     /// 3.85 test hook: count a rebuild of one derived cache —
@@ -795,6 +816,12 @@ fn load_sections(
         log.record("list_flags");
         // Every status once; the Flags page filters locally (AC7).
         snap.flags = list_flags(c, None)?;
+    }
+    if sections & S_RECURRING != 0 {
+        log.record("list_recurring");
+        // Ignored series stay out (the page offers no "show ignored");
+        // `today` is the pinned clock so tests and views agree (AC4).
+        snap.recurring = list_recurring(c, crate::ui::DashboardState::today(), false)?;
     }
     Ok(snap)
 }

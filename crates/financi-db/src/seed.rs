@@ -11,6 +11,7 @@ use financi_core::{AccountKey, CategoryKind, row_hash};
 use rusqlite::{Connection, params};
 
 use crate::Result;
+use crate::recurring::detect_recurring;
 
 /// Parent category -> (kind, children).
 const CATEGORIES: &[(&str, CategoryKind, &[&str])] = &[
@@ -85,6 +86,10 @@ const RULES: &[(&str, &str)] = &[
     ("ARENA", "Events"),
     ("SKYHOP", "Flights"),
     ("HARBOUR INN", "Hotels"),
+    // v1.3: the two subscription merchants below (every seeded merchant's
+    // category must come from a rule — `reapply_rules` clears the rest).
+    ("CLOUDVAULT", "Streaming"),
+    ("SUMMIT CLUB", "General"),
     ("PAYMENT RECEIVED", "Card Payment"),
 ];
 
@@ -203,6 +208,32 @@ pub fn seed(conn: &mut Connection, end: NaiveDate, months: u32) -> Result<SeedSu
             ));
         }
     }
+    // v1.3 dev-seed: two subscriptions for the Recurring page (AC5),
+    // charged on exact cadences so `detect_recurring` (run before the
+    // commit below, since the seed's rows never ride an import) finds
+    // them: a monthly one across the seed window, and an annual one
+    // reaching back two years (three occurrences at a 365-day cadence
+    // need 730 days of history).
+    for m in 0..months {
+        let day = start + Duration::days(i64::from(m) * 30 + 15);
+        rows.push((
+            day,
+            day,
+            format!("{:<24}{}", "CLOUDVAULT BACKUP", "MONTREAL"),
+            1_699,
+            "Streaming",
+        ));
+    }
+    for k in 0..3 {
+        let day = end - Duration::days(730 - i64::from(k) * 365);
+        rows.push((
+            day,
+            day,
+            format!("{:<24}{}", "SUMMIT CLUB ANNUAL", "CALGARY"),
+            9_900,
+            "General",
+        ));
+    }
     rows.sort_by_key(|r| std::cmp::Reverse(r.0));
 
     tx.execute(
@@ -306,6 +337,11 @@ pub fn seed(conn: &mut Connection, end: NaiveDate, months: u32) -> Result<SeedSu
             "Fee keyword \"foreign transaction\"".into(),
         )?;
     }
+
+    // v1.3 dev-seed: the seed's rows never ride an import (where the
+    // detection hook lives), so run it here — the two subscriptions
+    // above land in `recurring_series` for the Recurring page.
+    detect_recurring(&tx)?;
 
     tx.commit()?;
     Ok(SeedSummary {
@@ -801,6 +837,29 @@ mod tests {
             )
             .unwrap();
         assert_eq!(orphans, 0);
+    }
+
+    /// v1.3 dev-seed: the two subscription merchants (one monthly, one
+    /// yearly) must actually land in `recurring_series` when the seed
+    /// runs, so `FINANCI_DEV_SEED=1` gives the Recurring page data.
+    #[test]
+    fn seed_detects_the_two_subscriptions() {
+        let (conn, _) = seeded();
+        let rows: Vec<(String, i64)> = conn
+            .prepare("SELECT merchant, cadence_days FROM recurring_series ORDER BY merchant")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(
+            rows.contains(&("CLOUDVAULT BACKUP".to_string(), 30)),
+            "the monthly subscription is detected: {rows:?}"
+        );
+        assert!(
+            rows.contains(&("SUMMIT CLUB ANNUAL".to_string(), 365)),
+            "the yearly subscription is detected: {rows:?}"
+        );
     }
 
     #[test]

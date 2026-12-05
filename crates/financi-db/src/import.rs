@@ -324,6 +324,9 @@ pub fn commit_import(
     // transfers are already marked, so they are never flagged, and the
     // import's rows and flags become visible together.
     crate::flags::detect_flags(&tx, import_id)?;
+    // Recurring detection (v1.3) follows flag detection, in this same
+    // transaction: series and members become visible with the import.
+    crate::recurring::detect_recurring(&tx)?;
     tx.commit()?;
     Ok(ImportOutcome {
         import_id: Some(import_id),
@@ -595,6 +598,11 @@ pub fn undo_last_import(
     // with the `imports` DELETE above, and restored replacements keep
     // their original import, where they were detected on their own import.
     crate::flags::detect_flags(&tx, import_id)?;
+    // Recurring detection (v1.3) follows at every import-commit site. Here
+    // it rebuilds nothing this undo touched: this import's rows are gone
+    // with the `imports` DELETE above, and restored replacements were
+    // detected on their own import.
+    crate::recurring::detect_recurring(&tx)?;
     tx.commit()?;
     Ok(Some(UndoneImport {
         import_id,

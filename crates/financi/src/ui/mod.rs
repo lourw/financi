@@ -16,6 +16,7 @@ mod flags;
 mod imports;
 mod page;
 mod queue;
+mod recurring;
 mod rules;
 mod sidebar;
 mod transfers;
@@ -28,6 +29,7 @@ use self::flags::*;
 use self::imports::*;
 use self::page::{Cancel, PageEntity as _, PageEvent};
 use self::queue::*;
+use self::recurring::*;
 use self::rules::*;
 use self::transfers::*;
 use self::widgets::*;
@@ -61,11 +63,12 @@ use financi_db::rules::{RuleMatchRow, RuleMatchStatus};
 use financi_db::settings::{self, DateRange};
 use financi_db::{
     Account, CategorySpend, DbError, DbWorker, FlagRow, MonthlySummary, MonthlySummaryRow,
-    TransferPair, TransferReview, TxSort, TxSortColumn, TxTableFilter, ViewFilter, ViewNarrow,
-    apply_rule_from_merchant, count_transactions_filtered, create_account, list_accounts,
-    list_category_transactions, list_flags, list_transactions_page, list_transfer_reviews,
-    list_transfers, monthly_summary, resolve_transfer_review, rusqlite::Connection, set_category,
-    set_flag_status, set_hidden, sidebar_counts, spend_by_category, unpair_transaction,
+    RecurringRow, TransferPair, TransferReview, TxSort, TxSortColumn, TxTableFilter, ViewFilter,
+    ViewNarrow, apply_rule_from_merchant, count_transactions_filtered, create_account,
+    list_accounts, list_category_transactions, list_flags, list_recurring, list_transactions_page,
+    list_transfer_reviews, list_transfers, monthly_summary, resolve_transfer_review,
+    rusqlite::Connection, set_category, set_flag_status, set_hidden, set_recurring_status,
+    sidebar_counts, spend_by_category, unpair_transaction,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Scrollbar, ScrollbarMode};
@@ -108,6 +111,8 @@ pub enum Page {
     Transfers,
     /// v1.2: the flags list (AC6).
     Flags,
+    /// v1.3: the recurring series list (AC5).
+    Recurring,
     Imports,
 }
 
@@ -123,6 +128,7 @@ impl Page {
             Page::Rules => "page-rules",
             Page::Transfers => "page-transfers",
             Page::Flags => "page-flags",
+            Page::Recurring => "page-recurring",
             Page::Imports => "page-imports",
         }
     }
@@ -480,6 +486,8 @@ pub struct Shell {
     transfers: Entity<TransfersPage>,
     /// v1.2: the Flags page, an entity like the others.
     flags: Entity<FlagsPage>,
+    /// v1.3: the Recurring page, an entity like the others.
+    recurring: Entity<RecurringPage>,
     imports: Entity<ImportsPage>,
     _subs: Vec<Subscription>,
 }
@@ -507,6 +515,8 @@ impl Render for Shell {
             Page::Transfers => self.transfers.clone().into_any_element(),
             // v1.2: the Flags page renders itself.
             Page::Flags => self.flags.clone().into_any_element(),
+            // v1.3: the Recurring page renders itself.
+            Page::Recurring => self.recurring.clone().into_any_element(),
             Page::Imports => self.imports.clone().into_any_element(),
         };
         // 3.11: key the page area by the page. A switch to another page
@@ -583,6 +593,9 @@ impl Shell {
             .new(|cx| TransfersPage::new(db.clone(), writes_blocked.clone(), catalog.clone(), cx));
         let flags =
             cx.new(|cx| FlagsPage::new(db.clone(), writes_blocked.clone(), &catalog, window, cx));
+        // v1.3: the Recurring page entity, built like the others.
+        let recurring = cx
+            .new(|cx| RecurringPage::new(db.clone(), writes_blocked.clone(), &catalog, window, cx));
         let imports = cx.new(|cx| {
             ImportsPage::new(
                 db.clone(),
@@ -670,6 +683,9 @@ impl Shell {
         let flags_events = cx.subscribe_in(&flags, window, |this, _, ev, window, cx| {
             this.on_page_event(ev, window, cx);
         });
+        let recurring_events = cx.subscribe_in(&recurring, window, |this, _, ev, window, cx| {
+            this.on_page_event(ev, window, cx);
+        });
         // 3.80: the Categories page paints the shared rule rows from the
         // Rules page's state, so a page notify repaints the shell.
         let rules_paint = cx.observe(&rules_page, |_, _, cx| cx.notify());
@@ -701,6 +717,7 @@ impl Shell {
             rules_page,
             transfers,
             flags,
+            recurring,
             imports,
             _subs: vec![
                 categories_events,
@@ -711,6 +728,7 @@ impl Shell {
                 rules_paint,
                 queue_events,
                 flags_events,
+                recurring_events,
             ],
         };
         // 3.78: the one mapping. Every reload the catalog finishes lands
@@ -905,6 +923,8 @@ impl Shell {
             .update(cx, |p, cx| p.set_visible(page == Page::Transfers, cx));
         self.flags
             .update(cx, |p, cx| p.set_visible(page == Page::Flags, cx));
+        self.recurring
+            .update(cx, |p, cx| p.set_visible(page == Page::Recurring, cx));
         self.categories_view.update(cx, |p, cx| {
             p.close_transient(cx);
             p.set_visible(page == Page::Categories, cx);

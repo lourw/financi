@@ -183,6 +183,9 @@ impl Shell {
         } else {
             flags
         };
+        // v1.3: plain item under *Organize*, no pill (ui-conventions,
+        // *Recurring*): "ignored" is not an actionable count.
+        let recurring = self.nav_item("Recurring", IconName::Repeat, Page::Recurring, cx);
         let imports = self.nav_item("Imports", IconName::Download, Page::Imports, cx);
 
         Sidebar::new("nav")
@@ -196,6 +199,7 @@ impl Shell {
             .child(NavItem::Item(Box::new(rules_nav)))
             .child(NavItem::Item(Box::new(transfers)))
             .child(NavItem::Item(Box::new(flags)))
+            .child(NavItem::Item(Box::new(recurring)))
             .child(NavItem::Section("Data".into()))
             .child(NavItem::Item(Box::new(imports)))
             .footer(

@@ -85,6 +85,10 @@ pub fn add_rule(conn: &Connection, pattern: &str, is_regex: bool, category_id: i
     )?;
     let id = tx.last_insert_rowid();
     apply_new_rule(&tx, id)?;
+    // Recurring detection (v1.3) runs at every rule-write site, not inside
+    // `reapply_rules`: that utility is standalone (used by perf benches),
+    // while detection belongs to the writes that change categories.
+    crate::recurring::detect_recurring(&tx)?;
     tx.commit()?;
     Ok(id)
 }
@@ -136,6 +140,7 @@ pub fn update_rule_with_use(
         return Err(DbError::UnknownRule(id));
     }
     let rule_use = reapply_rules_with_use(&tx)?;
+    crate::recurring::detect_recurring(&tx)?;
     tx.commit()?;
     Ok(rule_use)
 }
@@ -152,6 +157,7 @@ pub fn delete_rule_with_use(conn: &Connection, id: i64) -> Result<HashMap<i64, R
     fetch_rule(&tx, id)?;
     tx.execute("DELETE FROM category_rules WHERE id = ?1", [id])?;
     let rule_use = reapply_rules_with_use(&tx)?;
+    crate::recurring::detect_recurring(&tx)?;
     tx.commit()?;
     Ok(rule_use)
 }
@@ -183,6 +189,7 @@ pub fn move_rules_with_use(
         }
     }
     let rule_use = reapply_rules_with_use(&tx)?;
+    crate::recurring::detect_recurring(&tx)?;
     tx.commit()?;
     Ok(rule_use)
 }

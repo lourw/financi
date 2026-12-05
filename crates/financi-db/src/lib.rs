@@ -40,6 +40,11 @@ pub use queue::{
     UncategorizedGroup, categorize_group, categorize_group_with_use, uncategorized_by_merchant,
 };
 
+pub mod recurring;
+pub use recurring::{
+    RecurringRow, RecurringSeries, detect_recurring, list_recurring, set_recurring_status,
+};
+
 pub mod repair;
 pub use repair::{repair_misclassified_card_payments, repair_row_hashes_from_bytes};
 
@@ -139,6 +144,8 @@ pub enum DbError {
     UnknownTransaction(i64),
     #[error("no flag with id {0}")]
     UnknownFlag(i64),
+    #[error("no recurring series with id {0}")]
+    UnknownSeries(i64),
     #[error(
         "import {expected} is not the newest import for this account ({newest} is); \
          refresh the history and undo that one first"
@@ -178,6 +185,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0005_perf_indexes.sql"),
     include_str!("../migrations/0006_replacement_fx.sql"),
     include_str!("../migrations/0007_undo.sql"),
+    include_str!("../migrations/0008_recurring.sql"),
 ];
 
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;

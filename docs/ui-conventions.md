@@ -336,8 +336,8 @@ Dashboard.
 **Sidebar.** gpui-kit `Sidebar`, ~210 px, `sidebar` background, `border`
 right, not collapsible. Header: the app name only; no buttons. Items
 (`SidebarMenuItem`, Lucide icon, `.active` on the current page): Dashboard;
-*Organize*: To categorize, Categories, Rules, Transfers, Flags; *Data*:
-Imports. Items with work waiting (uncategorized transactions, open transfer
+*Organize*: To categorize, Categories, Rules, Transfers, Flags, Recurring;
+*Data*: Imports. Items with work waiting (uncategorized transactions, open transfer
 reviews, open flags) show a count pill in their `suffix`, hidden at 0;
 there are no banners.
 Footer, `text_xs` muted, ellipsized with full-text tooltips: transaction
@@ -561,6 +561,20 @@ multiple" (labelled number input, 120 px) and "Fee keywords" (labelled
 comma list, flex) with **Save**; its first opening reads the stored
 settings into the draft and Save writes them back, applying to future
 imports only — flags already recorded stand.
+
+**Recurring.** (v1.3) One `DataList` of detected series — Merchant
+(ellipsized, trailing muted `text_xs` *price up* / *stopped* tags), Cadence
+("Weekly"/"Monthly"/"Quarterly"/"Yearly", 100 px), Last charge (110 px),
+Next expected (120 px) and Yearly cost (right, 120 px, `flow::money`). Each
+row carries hover-revealed *Ignore* and *Confirm* `ghost` `xsmall` buttons
+(optimistic like the flags' — the row leaves in the click's frame, a failure
+puts it back); an ignored series never returns to the list. Clicking a row
+lists its member charges (Date 110 px, Merchant flex, Amount right 120 px)
+in a heading-less `DataList` in a split of the one panel below the series
+list (the Rules page's split, ~55/45, divided by a border); clicking the row
+again closes it. The header summary is "<N> subscriptions · <cost> a year"
+(the sum of the series' yearly costs); the sidebar has a plain item, no
+pill. The empty state reads "No subscriptions yet."
 
 **Imports.** `PageHeader` actions: **Import CSV** (primary), **Undo**
 (two-click, newest import, disabled with no history), **Export**,
