@@ -53,6 +53,9 @@ pub use rules::{add_rule, delete_rule, list_rules, update_rule};
 
 pub mod settings;
 
+pub mod starter_pack;
+pub use starter_pack::{PackRule, PlannedRule, StarterPlan, apply_starter_pack, plan_starter_pack};
+
 pub mod transfers;
 pub use transfers::{
     PairingSummary, TransferCandidate, TransferPair, TransferReview, list_transfer_reviews,

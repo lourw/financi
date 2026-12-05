@@ -20,6 +20,7 @@ mod long_names;
 mod new_category;
 mod rule_preview;
 mod rules_list;
+mod starter_pack;
 mod transactions;
 mod tree;
 /// 3.59: pick `child` in the Delete form's reassign picker. The grouped

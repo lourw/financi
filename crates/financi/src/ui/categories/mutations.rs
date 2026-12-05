@@ -388,6 +388,77 @@ impl CategoriesPage {
             self.tree_range.set((_range.start, _range.end));
         }
     }
+
+    /// 004 T2 AC3: open the starter-rules confirm form — read the plan off
+    /// the DB and show it under the header (the File menu item and the
+    /// header button both land here). A second press while the form is
+    /// open does nothing, and a blocked write path refuses like every
+    /// other page write.
+    pub(in crate::ui) fn open_starter_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.writes_blocked.get() || self.starter_preview.is_some() {
+            return;
+        }
+        let db = self.db.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let plan = on_db(&db, |c| plan_starter_pack(c)).await;
+            let _ = this.update_in(cx, |this, _window, cx| {
+                match plan {
+                    Ok(plan) => {
+                        this.starter_preview = Some(plan);
+                        this.starter_create_missing = true;
+                    }
+                    Err(e) => this.cat_error = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 004 T2 AC3: the dialog's Load — one undoable write applying the
+    /// plan (missing categories created only while the checkbox is on),
+    /// then the full CATEGORIES_RULES_TX refresh and the toast naming the
+    /// plan numbers the dialog showed.
+    pub(in crate::ui) fn confirm_starter_pack(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.writes_blocked.get() {
+            return;
+        }
+        let Some(plan) = self.starter_preview.clone() else {
+            return;
+        };
+        let (n, k) = (plan.rules.len(), plan.would_categorize);
+        let create_missing = self.starter_create_missing;
+        let db = self.db.clone();
+        // 3.64: detached — a later action must not cancel this write's
+        // continuation and swallow its refresh.
+        cx.spawn_in(window, async move |this, cx| {
+            let result = on_db_undoable(&db, "load starter rules", move |c| {
+                apply_starter_pack(c, &plan, create_missing)
+            })
+            .await;
+            let _ = this.update_in(cx, |this, _window, cx| {
+                match result {
+                    Ok(((), action)) => {
+                        this.starter_preview = None;
+                        cx.emit(PageEvent::Changed(Domains::CATEGORIES_RULES_TX));
+                        // 022 T3: the toast carries the write's journal id.
+                        cx.emit(PageEvent::Toast {
+                            message: format!("Added {n} rules · categorized {k} transactions"),
+                            error: false,
+                            undo: Some((action, "load starter rules".into())),
+                        });
+                    }
+                    Err(e) => this.cat_error = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
 /// 3.91: one line of the category tree as the shared list sees it — the
 /// fields the cells callback needs, so it never borrows the tree itself.

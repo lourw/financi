@@ -283,6 +283,9 @@ impl TabGroupRenderer for DashboardTabGroup {
             .map(|p| p.panel_name(cx))
             .unwrap_or_default();
         let title = panel_title(active_name, dash);
+        // 004 T4 AC5: the download button rides only the table panel's
+        // title row.
+        let is_table = active_name == "table";
         let node = group.node();
         let droppable = group.is_droppable();
 
@@ -307,6 +310,21 @@ impl TabGroupRenderer for DashboardTabGroup {
             .rounded_tr(radius)
             .debug_selector(move || format!("dashboard:title:{active_name}"))
             .child(region_title(title.clone()))
+            // 004 T4 AC5: the transactions panel's export — the twin of
+            // *File ▸ Export table as CSV…* — writes the shown rows.
+            .when(is_table, |this| {
+                this.child(
+                    row_action_button(
+                        "dock-export-table",
+                        IconName::Download,
+                        "Export these rows as CSV",
+                    )
+                    .debug_selector(|| "dashboard:export-csv".into())
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(ExportTableCsv), cx);
+                    }),
+                )
+            })
             .when_some(
                 group
                     .is_draggable()

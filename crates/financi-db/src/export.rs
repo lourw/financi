@@ -1,6 +1,8 @@
 //! Export, verify and restore: one zip holding a database snapshot,
 //! `manifest.json` and the master CSV tree copied as-is (5.1, 5.2,
-//! plan.md → *Export and restore*).
+//! plan.md → *Export and restore*). [`export_filtered_csv`] is the other
+//! export: the dashboard table's filtered rows as a plain CSV file
+//! (item 004).
 //!
 //! Export has three parts, per plan.md:
 //!
@@ -23,7 +25,7 @@
 //! older schema, and stages the zip's tree before moving it in over
 //! `csv/`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_int;
 use std::fs::File;
 use std::io::{Read, Write, copy};
@@ -37,9 +39,11 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::master_csv::{self, parse_year_file};
+use crate::views::{TxTableFilter, ViewFilter, ViewNarrow};
 use crate::worker::BUSY_TIMEOUT;
 use crate::{
-    Account, DbError, DbWorker, Result, SCHEMA_VERSION, list_accounts, migrate, on_db_typed,
+    Account, DbError, DbWorker, Result, SCHEMA_VERSION, list_accounts, list_transactions_filtered,
+    migrate, on_db_typed,
 };
 
 /// The manifest and zip layout version. Restore refuses an export written
@@ -676,4 +680,117 @@ fn invalid_export(path: &Path, reason: impl Into<String>) -> DbError {
         path: path.to_path_buf(),
         reason: reason.into(),
     }
+}
+
+// ---------------------------------------------------------------------------
+// Filtered CSV export of the dashboard table (item 004, AC4)
+// ---------------------------------------------------------------------------
+
+/// Write the rows the dashboard table shows to `path` as UTF-8 CSV,
+/// returning the row count (the header is not counted): the same rows in
+/// the same order as [`list_transactions_filtered`] for the same
+/// arguments — `narrow` overrides [`TxTableFilter::narrow`] the way the
+/// dashboard's current narrowing always wins — with columns Date,
+/// Account, Merchant, Category, Subcategory, Amount and Description.
+/// Amounts are signed decimal units (`1234.56`); fields containing a
+/// comma, a quote or a newline are quoted with doubled quotes. Hidden
+/// rows appear only with [`ViewNarrow::show_hidden`], and Category holds
+/// a categorized row's parent name with its own name as Subcategory.
+/// The file is written atomically: the bytes land in a temp file beside
+/// `path`, which is then renamed over it, so a failed export leaves the
+/// previous file untouched.
+pub fn export_filtered_csv(
+    conn: &Connection,
+    filter: &ViewFilter,
+    narrow: &ViewNarrow,
+    table_filter: &TxTableFilter,
+    path: &Path,
+) -> Result<usize> {
+    let table = TxTableFilter {
+        narrow: narrow.clone(),
+        ..table_filter.clone()
+    };
+    let rows = list_transactions_filtered(conn, filter, &table)?;
+    let names = category_names(conn)?;
+    let mut csv = String::from("Date,Account,Merchant,Category,Subcategory,Amount,Description\n");
+    for row in &rows {
+        let (category, subcategory) = row
+            .category_id
+            .and_then(|id| names.get(&id))
+            .map(|(parent, child)| (parent.as_str(), child.as_deref().unwrap_or("")))
+            .unwrap_or(("", ""));
+        let cells = [
+            row.posted_date.as_str(),
+            row.account.as_str(),
+            row.merchant.as_deref().unwrap_or(""),
+            category,
+            subcategory,
+        ];
+        for (ix, cell) in cells.iter().enumerate() {
+            if ix > 0 {
+                csv.push(',');
+            }
+            csv.push_str(&csv_field(cell));
+        }
+        csv.push_str(&format!(",{},", amount_text(row.amount_cents)));
+        csv.push_str(&csv_field(&row.description));
+        csv.push('\n');
+    }
+    write_atomic(path, csv.as_bytes())?;
+    Ok(rows.len())
+}
+
+/// `(parent name, child name)` per category id: a child's parent's name
+/// with the child's own name as the second half; a top-level category is
+/// its own parent with no child name.
+fn category_names(conn: &Connection) -> Result<HashMap<i64, (String, Option<String>)>> {
+    let mut stmt = conn.prepare(
+        "SELECT c.id, COALESCE(p.name, c.name),
+                CASE WHEN p.id IS NULL THEN NULL ELSE c.name END
+           FROM categories c
+           LEFT JOIN categories p ON p.id = c.parent_id",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            (r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?),
+        ))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// One CSV field: quoted, with doubled quotes, when it contains a comma,
+/// a quote or a line break; plain otherwise.
+fn csv_field(value: &str) -> String {
+    if value.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}
+
+/// `amount_cents` as signed decimal units: `-1234` → `-12.34`.
+fn amount_text(cents: i64) -> String {
+    let (sign, abs) = if cents < 0 {
+        ("-", cents.unsigned_abs())
+    } else {
+        ("", cents as u64)
+    };
+    format!("{sign}{}.{:02}", abs / 100, abs % 100)
+}
+
+/// Write `bytes` to `path` atomically: a temp file beside the target,
+/// then a rename; the temp file is removed if anything fails.
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let tmp = path.with_file_name(format!(".financi-csv-{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| -> Result<()> {
+        let mut file = File::create(&tmp).map_err(|source| io_error(&tmp, source))?;
+        file.write_all(bytes)
+            .map_err(|source| io_error(&tmp, source))?;
+        std::fs::rename(&tmp, path).map_err(|source| io_error(path, source))
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }

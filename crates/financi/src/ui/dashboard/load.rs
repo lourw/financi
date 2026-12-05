@@ -69,8 +69,9 @@ impl DashboardFilter {
     /// The table's extra filters (3.4): the view-wide narrowing, the sort,
     /// plus the legend selection (3.5) — the `Uncategorized` row rides
     /// `uncategorized_only` here and not in [`Self::view_narrow`] — and
-    /// the summary-cell month (3.6).
-    fn table_filter(&self) -> TxTableFilter {
+    /// the summary-cell month (3.6). 004 T4: also what *Export table as
+    /// CSV…* runs, so the file holds the rows on screen.
+    pub(in crate::ui) fn table_filter(&self) -> TxTableFilter {
         TxTableFilter {
             narrow: ViewNarrow {
                 uncategorized_only: self.uncategorized_only

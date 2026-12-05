@@ -19,23 +19,42 @@ fn history_time(iso: &str) -> String {
     }
 }
 
-/// The save dialog's default for Export… (5.3):
-/// `~/Desktop/financi-export-<today>.zip`, falling back to the home
-/// directory where the platform has no Desktop. Returned as directory
-/// and name separately, which is what `App::prompt_for_new_path` takes.
-pub(crate) fn export_default_path() -> (PathBuf, String) {
-    let dir = directories::UserDirs::new()
+/// The save dialogs' directory (5.3, 004 T4): the Desktop, falling back
+/// to the home directory where the platform has no Desktop (and `.`
+/// where there is neither).
+fn save_dir() -> PathBuf {
+    directories::UserDirs::new()
         .and_then(|dirs| {
             dirs.desktop_dir()
                 .or_else(|| Some(dirs.home_dir()))
                 .map(PathBuf::from)
         })
-        .unwrap_or_else(|| PathBuf::from("."));
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The save dialog's default for Export… (5.3):
+/// `~/Desktop/financi-export-<today>.zip`, falling back to the home
+/// directory where the platform has no Desktop. Returned as directory
+/// and name separately, which is what `App::prompt_for_new_path` takes.
+pub(crate) fn export_default_path() -> (PathBuf, String) {
     let name = format!(
         "financi-export-{}.zip",
         chrono::Local::now().format("%Y-%m-%d")
     );
-    (dir, name)
+    (save_dir(), name)
+}
+
+/// The save dialog's default for *Export table as CSV…* (004 T4 AC5):
+/// `financi-<from>-<to>.csv`, named after the exported range.
+pub(crate) fn export_table_default_path(range: &ViewFilter) -> (PathBuf, String) {
+    (
+        save_dir(),
+        format!(
+            "financi-{}-{}.csv",
+            range.from.format("%Y-%m-%d"),
+            range.to.format("%Y-%m-%d")
+        ),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -793,7 +812,9 @@ actions!(
         UndoLastImport,
         ExportData,
         RestoreBackup,
-        QuitApp
+        QuitApp,
+        LoadStarterRules,
+        ExportTableCsv
     ]
 );
 

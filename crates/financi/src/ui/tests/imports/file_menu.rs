@@ -7,7 +7,7 @@ use super::*;
 /// itself can't be observed headlessly; this checks the menu definition the
 /// platform is handed. 3.101 added the View menu beside it.
 #[gpui::test]
-fn the_file_menu_offers_all_five_actions(cx: &mut TestAppContext) {
+fn the_file_menu_offers_all_seven_actions(cx: &mut TestAppContext) {
     open_shell(cx, |_| {});
     let menus = cx.update(|cx| cx.get_menus()).expect("menus set");
     assert_eq!(menus.len(), 3, "File, Edit and View top-level menus");
@@ -75,7 +75,11 @@ fn the_file_menu_offers_all_five_actions(cx: &mut TestAppContext) {
             "Undo last import [financi::UndoLastImport]",
             "—",
             "Export… [financi::ExportData]",
+            // 004 T4: the transactions table's shown rows as CSV.
+            "Export table as CSV… [financi::ExportTableCsv]",
             "Restore… [financi::RestoreBackup]",
+            // 004 T2: the starter-rules dialog's menu twin.
+            "Load starter rules… [financi::LoadStarterRules]",
             "—",
             "Quit [financi::QuitApp]",
         ]

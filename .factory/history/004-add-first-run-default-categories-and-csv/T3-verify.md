@@ -1,0 +1,10 @@
+Verdict: PASS
+
+## AC check
+- AC4: ✅ `rows_and_order_match_list_transactions_filtered` proves rows+order equal `list_transactions_filtered` for the same query (incl. Amount-desc sort); `quotes_commas_and_quotes_and_keeps_amounts_signed` pins literal output (header order, `0.05`/`-123456789.01` signed units, quoted commas/quotes/embedded newline, UTF-8 CAFÉ); `hidden_rows_only_with_show_hidden` proves hidden excluded by default and included with `ViewNarrow{show_hidden:true}`; `written_atomically_no_temp_leftovers` proves replace-in-place, no temp leftovers, and a failed export (missing dir) errors leaving nothing behind. `factory test crates/financi-db/tests/export_filtered_csv.rs` PASS; `factory gate --item 4 --task 3` PASS (fmt, clippy, tests).
+
+## Findings (FAIL only if at least one is blocking)
+- [nit] `crates/financi-db/src/export.rs:709`: the `narrow` param unconditionally overwrites `table_filter.narrow`. Harmless while callers pass `&table.narrow` (the views.rs convention), but if T4 wires the export with `view_narrow()` + `table_filter()`, the legend-Uncategorized narrowing (load.rs:73 adds `uncategorized_only` only into `table_filter().narrow`) is silently dropped and the export shows rows the table isn't showing. Scenario: legend on Uncategorized, export → categorized rows included. Fix: when wiring T4, pass `&table_filter.narrow` (or drop the override and use `table_filter.narrow` directly).
+- [nit] `crates/financi-db/tests/export_filtered_csv.rs:303`: the atomic test cannot distinguish temp+rename from a direct write (both leave only `out.csv`); it does cover failure-path cleanliness and stale-file replacement. Acceptable — `write_atomic` (export.rs:784) plainly implements temp file + rename with temp cleanup.
+
+Notes: `csv` crate is not a workspace dependency, so manual quoting follows the packet. Scope clean: only export.rs (+the new test file), no debug leftovers. Category/Subcategory parent/child split is undocumented-by-AC but documented in the fn doc and pinned by tests.

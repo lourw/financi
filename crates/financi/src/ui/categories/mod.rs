@@ -121,6 +121,11 @@ type RulesFingerprint = (u64, Option<i64>, bool, Option<i64>, bool, f32);
 /// loads and paints only its 200 newest rows.
 pub(in crate::ui) const CAT_TXNS_LIMIT: i64 = 200;
 
+/// 004 T2: the starter-rules button label, shared by the page's header
+/// button (and its debug selector) — the menu item adds its own ellipsis
+/// (3.43: button labels never end in "…").
+pub(in crate::ui) const LOAD_STARTER_RULES: &str = "Load starter rules";
+
 /// The Categories page (3.74 state, 3.81 entity): the category tree, the
 /// detail pane for the selected category (rename, subcategory, move,
 /// delete), and the category's rule list — the rule rows themselves are
@@ -199,6 +204,13 @@ pub(in crate::ui) struct CategoriesPage {
     /// header button opens it, Cancel and a successful add close it, and
     /// `go_page` clears it like the page's other transient UI.
     pub(in crate::ui) new_category_open: bool,
+    /// 004 T2: the starter-rules confirm form under the header is open;
+    /// it holds the plan the dialog's summary line reports. `go_page`'s
+    /// `close_transient` clears it like the new-category form.
+    pub(in crate::ui) starter_preview: Option<StarterPlan>,
+    /// 004 T2: the dialog's "Create missing categories" checkbox, on by
+    /// default and re-set on every open.
+    pub(in crate::ui) starter_create_missing: bool,
     /// 3.49: the rule list sorts by Uses (descending) while this is on;
     /// off is the default pattern order. The Rules page keeps its own copy.
     pub(in crate::ui) cat_rules_sort_by_uses: bool,
@@ -400,6 +412,8 @@ impl CategoriesPage {
             new_parent_kind,
             new_child_name,
             new_category_open: false,
+            starter_preview: None,
+            starter_create_missing: true,
             cat_rules_sort_by_uses: false,
             renaming: false,
             rename_input,
@@ -818,6 +832,8 @@ impl CategoriesPage {
     pub(in crate::ui) fn close_transient(&mut self, cx: &mut Context<Self>) {
         self.renaming = false;
         self.new_category_open = false;
+        self.starter_preview = None;
+        self.starter_create_missing = true;
         self.confirm_delete_category = None;
         self.detail_form = None;
         cx.notify();
@@ -835,6 +851,8 @@ impl CategoriesPage {
         self.cat_txns_task = None;
         self.renaming = false;
         self.new_category_open = false;
+        self.starter_preview = None;
+        self.starter_create_missing = true;
         self.confirm_delete_category = None;
         self.detail_form = None;
         self.cat_error = None;

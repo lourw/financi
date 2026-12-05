@@ -1,0 +1,179 @@
+# Starter rules pack (004): substring rules for common Canadian merchants,
+# mapped onto a starter category tree. One rule per line:
+#
+#   Parent > Child | PATTERN
+#
+# Blank lines and lines starting with `#` are comments. Patterns match
+# `description_raw` case-insensitively as substrings (longest match wins),
+# so keep them short and specific. Loading is opt-in
+# (`plan_starter_pack` / `apply_starter_pack`); nothing here is inserted
+# automatically. The demo-fixture merchants at the bottom make the
+# first-run demo file land categorized too.
+
+Groceries > Supermarkets | LOBLAW
+Groceries > Supermarkets | NO FRILLS
+Groceries > Supermarkets | METRO
+Groceries > Supermarkets | SOBEY
+Groceries > Supermarkets | SAFEWAY
+Groceries > Supermarkets | FRESHMART
+Groceries > Supermarkets | FOOD BASICS
+Groceries > Supermarkets | FRESHCO
+Groceries > Supermarkets | GIANT TIGER
+Groceries > Supermarkets | IGA
+Groceries > Supermarkets | SUPERSTORE
+Groceries > Supermarkets | FARM BOY
+Groceries > Supermarkets | LONGO'S
+Groceries > Supermarkets | COSTCO
+Groceries > Supermarkets | WHOLE FOODS
+Groceries > Convenience | ON THE RUN
+Groceries > Convenience | MICROMARKET
+Groceries > Convenience | DEPANNEUR
+Groceries > Convenience | CORNER STORE
+
+Restaurants > Coffee | TIM HORTON
+Restaurants > Coffee | STARBUCKS
+Restaurants > Coffee | BEANERY
+Restaurants > Coffee | COFFEE BEAN
+Restaurants > Coffee | SECOND CUP
+Restaurants > Coffee | COFFEE
+Restaurants > Coffee | ESPRESSO
+Restaurants > Fast Food | MCDONALD
+Restaurants > Fast Food | SUBWAY
+Restaurants > Fast Food | WENDY
+Restaurants > Fast Food | BURGER KING
+Restaurants > Fast Food | A&W
+Restaurants > Fast Food | KFC
+Restaurants > Fast Food | POPEYES
+Restaurants > Fast Food | HARVEY
+Restaurants > Fast Food | PIZZA
+Restaurants > Fast Food | NOODLE
+Restaurants > Fast Food | RAMEN
+Restaurants > Fast Food | PANDA EXPRESS
+Restaurants > Casual Dining | BLUE DOOR
+Restaurants > Casual Dining | BISTRO
+Restaurants > Casual Dining | EARLS
+Restaurants > Casual Dining | JACK ASTOR
+Restaurants > Casual Dining | TELEGRAPH
+Restaurants > Casual Dining | CORNER CAFE
+Restaurants > Casual Dining | THE FIX
+Restaurants > Cafeteria | COMPASS
+Restaurants > Cafeteria | ARAMARK
+Restaurants > Cafeteria | SODEXO
+
+Gas & Fuel > Gas Stations | PETRO-CANADA
+Gas & Fuel > Gas Stations | PETRO CANADA
+Gas & Fuel > Gas Stations | ESSO
+Gas & Fuel > Gas Stations | SHELL
+Gas & Fuel > Gas Stations | CHEVRON
+Gas & Fuel > Gas Stations | HUSKY
+Gas & Fuel > Gas Stations | ULTRAMAR
+Gas & Fuel > Gas Stations | PIONEER
+Gas & Fuel > Gas Stations | FAS GAS
+
+Transportation > Rideshare | UBER
+Transportation > Rideshare | LYFT
+Transportation > Rideshare | ZIPRIDE
+Transportation > Transit | PRESTO
+Transportation > Transit | TRANSLINK
+Transportation > Transit | TTC
+Transportation > Transit | METROLINX
+Transportation > Transit | GO TRANSIT
+Transportation > Transit | SKYTRAIN
+Transportation > Transit | SEABUS
+Transportation > Transit | BUS PASS
+Transportation > Parking | PARKING
+Transportation > Parking | GREEN P
+
+Travel > Flights | AIR CANADA
+Travel > Flights | WESTJET
+Travel > Flights | PORTER
+Travel > Lodging | AIRBNB
+Travel > Lodging | BOOKING.COM
+Travel > Lodging | HOTEL
+Travel > Rail | VIA RAIL
+
+Utilities > Home Utilities | HYDRO
+Utilities > Home Utilities | ENBRIDGE
+Utilities > Home Utilities | FORTIS
+Utilities > Home Utilities | ALECTRA
+Utilities > Home Utilities | WATER
+Utilities > Home Utilities | WASTE
+
+Phone & Internet > Carriers | ROGERS
+Phone & Internet > Carriers | BELL
+Phone & Internet > Carriers | TELUS
+Phone & Internet > Carriers | FIDO
+Phone & Internet > Carriers | FREEDOM MOBILE
+Phone & Internet > Carriers | VIDEOLOTRON
+Phone & Internet > Carriers | SHAW
+Phone & Internet > Carriers | COGECO
+Phone & Internet > Carriers | EASTLINK
+Phone & Internet > Carriers | SASKTEL
+Phone & Internet > Carriers | MOWI
+Phone & Internet > Carriers | LUCKY MOBILE
+
+Streaming & Subscriptions > Streaming | NETFLIX
+Streaming & Subscriptions > Streaming | STREAMFLIX
+Streaming & Subscriptions > Streaming | SPOTIFY
+Streaming & Subscriptions > Streaming | DISNEY
+Streaming & Subscriptions > Streaming | CRAVE
+Streaming & Subscriptions > Streaming | PARAMOUNT
+Streaming & Subscriptions > Streaming | APPLE TV
+Streaming & Subscriptions > Software & Cloud | APPLE.COM
+Streaming & Subscriptions > Software & Cloud | GOOGLE ONE
+Streaming & Subscriptions > Software & Cloud | ADOBE.COM
+Streaming & Subscriptions > Software & Cloud | MICROSOFT
+
+Shopping > Big Box Stores | AMAZON
+Shopping > Big Box Stores | CANADIAN TIRE
+Shopping > Big Box Stores | WALMART
+Shopping > Big Box Stores | HOME DEPOT
+Shopping > Big Box Stores | BEST BUY
+Shopping > Big Box Stores | IKEA
+Shopping > Big Box Stores | DOLLARAMA
+Shopping > Big Box Stores | INDIGO
+Shopping > Big Box Stores | EVERYTHING STORE
+Shopping > Big Box Stores | VALUE VILLAGE
+Shopping > Home & Garden | RONA
+Shopping > Home & Garden | LOWE'S
+Shopping > Home & Garden | HOME HARDWARE
+Shopping > Home & Garden | GARDEN LAND
+Shopping > Electronics | MICROWARE
+Shopping > Electronics | CANADIAN COMPUTER
+Shopping > Electronics | THE SOURCE
+
+Health & Pharmacy > Pharmacies | SHOPPERS DRUG
+Health & Pharmacy > Pharmacies | REXALL
+Health & Pharmacy > Pharmacies | PHARMAPRIX
+Health & Pharmacy > Pharmacies | JEAN COUTU
+Health & Pharmacy > Pharmacies | LONDON DRUGS
+Health & Pharmacy > Pharmacies | GUARDIAN
+Health & Pharmacy > Pharmacies | PHARMACHOICE
+Health & Pharmacy > Vitamins & Wellness | GNC
+Health & Pharmacy > Vitamins & Wellness | HEALTH'S BENEFITS
+
+Insurance > Life & Health | SUN LIFE
+Insurance > Life & Health | MANULIFE
+Insurance > Life & Health | GREAT WEST
+Insurance > Life & Health | CANADA LIFE
+Insurance > Auto & Home | INTACT
+Insurance > Auto & Home | SONNET
+Insurance > Auto & Home | BELAIRDIRECT
+Insurance > Auto & Home | TRAVELERS
+
+Entertainment > Cinemas | CINEPLEX
+Entertainment > Cinemas | CINEMAS
+Entertainment > Games | STEAM
+Entertainment > Games | PLAYSTATION
+Entertainment > Games | NINTENDO
+Entertainment > Games | XBOX
+
+Pets > Pet Supplies | PETSMART
+Pets > Pet Supplies | PET VALU
+Pets > Pet Supplies | PETLAND
+Pets > Veterinary | VETERINARY
+Pets > Veterinary | ANIMAL HOSPITAL
+
+Alcohol > Liquor Stores | LCBO
+Alcohol > Liquor Stores | WINE RACK
+Alcohol > Liquor Stores | LIQUOR

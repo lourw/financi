@@ -1,0 +1,255 @@
+{
+  "version": 1,
+  "id": 4,
+  "slug": "add-first-run-default-categories-and-csv",
+  "title": "Add a starter rules pack and CSV export of the dashboard rows (v1.4)",
+  "kind": "feat",
+  "scope": "onboarding",
+  "priority": 3,
+  "status": "merged",
+  "park_reason": "",
+  "base": "30c20b4ec138488c9e15308e0acc7101fc687cbb",
+  "created": 1795849574.937703,
+  "updated": 1796472731.8263276,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Add the starter pack data file with plan_starter_pack and apply_starter_pack",
+      "covers": "AC1,AC2",
+      "deps": "",
+      "status": "verified",
+      "sha": "7d96af7cbf918c0efe0ddc258594733ad0bc3398",
+      "note": "starter_pack.txt + plan/apply in financi-db; 7 tests green, gate PASS (format, lint, test).",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Add File \u003e Load starter rules with a confirm dialog",
+      "covers": "AC3",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "cbd1e1b887fe5003a6ece50b6abfd6e95d7a5a26",
+      "note": "Continued the interrupted attempt; implementation verified complete — focused test and full gate (fmt, clippy, tests) all green.",
+      "fixes": 1
+    },
+    {
+      "n": 3,
+      "title": "Add export_filtered_csv backend",
+      "covers": "AC4",
+      "deps": "",
+      "status": "verified",
+      "sha": "8a553d30440e17840a935cafcc5dd8dd91e387fc",
+      "note": "export_filtered_csv backend + tests added; gate PASS (format, lint, test).",
+      "fixes": 0
+    },
+    {
+      "n": 4,
+      "title": "Add File \u003e Export table as CSV and the transactions panel download button",
+      "covers": "AC5",
+      "deps": "T3",
+      "status": "verified",
+      "sha": "2a3791cacafcaf68cbeac0e38a3002aba8c437a7",
+      "note": "File ▸ Export table as CSV… + Transactions-panel download button write the shown rows (save dialog defaults to financi-\u003cfrom\u003e-\u003cto\u003e.csv) and toast \"Exported N rows\"; new tests green, gate PASS (fmt, lint, test).",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 13,
+    "cost_usd": 0,
+    "secs": 9794.377171264001,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1795849574.9412146,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1795849574.9539735,
+      "kind": "doc",
+      "msg": "imported plan (4 tasks)"
+    },
+    {
+      "ts": 1795851055.753862,
+      "kind": "doc",
+      "msg": "wrote spec"
+    },
+    {
+      "ts": 1795851150.2906713,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1795851150.3109593,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1795851150.3280017,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1795851150.347738,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1795851150.4727173,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1796462935.9163458,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1796463056.2192929,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796464717.2853365,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796464722.0274348,
+      "task": 1,
+      "kind": "commit",
+      "msg": "7d96af7c 4 files changed, 742 insertions(+)"
+    },
+    {
+      "ts": 1796464973.2606637,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796464978.0324578,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796465196.0426073,
+      "task": 4,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/dashboard/dock.rs:198-360` → `crates/financi/src/ui/dashboard/dock.rs:259-421`"
+    },
+    {
+      "ts": 1796465610.0936227,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796467568.0970478,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796467730.1150866,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796467738.7024024,
+      "task": 2,
+      "kind": "commit",
+      "msg": "cbd1e1b8 9 files changed, 381 insertions(+), 13 deletions(-)"
+    },
+    {
+      "ts": 1796468113.3486607,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796468118.8796914,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796470032.3839276,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796470036.7275305,
+      "task": 3,
+      "kind": "commit",
+      "msg": "8a553d30 2 files changed, 459 insertions(+), 3 deletions(-)"
+    },
+    {
+      "ts": 1796470385.3002796,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796470394.396406,
+      "task": 3,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796470765.7151914,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796472203.1943574,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796472210.0195806,
+      "task": 4,
+      "kind": "commit",
+      "msg": "2a3791ca 6 files changed, 167 insertions(+), 13 deletions(-)"
+    },
+    {
+      "ts": 1796472583.2695343,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796472590.3428276,
+      "task": 4,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796472590.3453925,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796472719.4412434,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1796472731.827559,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

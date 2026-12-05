@@ -49,6 +49,7 @@ use financi_db::categories::{
     CategoryNode, create_child, create_parent, delete_category, list_categories, move_child,
     rename as rename_category, transaction_counts,
 };
+use financi_db::export;
 use financi_db::import::{
     CommitOptions, ImportEntry, TransactionRow, commit_import, list_imports, plan_import,
     undo_last_import,
@@ -63,12 +64,13 @@ use financi_db::rules::{RuleMatchRow, RuleMatchStatus};
 use financi_db::settings::{self, DateRange};
 use financi_db::{
     Account, CategorySpend, DbError, DbWorker, FlagRow, MonthlySummary, MonthlySummaryRow,
-    RecurringRow, TransferPair, TransferReview, TxSort, TxSortColumn, TxTableFilter, ViewFilter,
-    ViewNarrow, apply_rule_from_merchant, count_transactions_filtered, create_account,
-    list_accounts, list_category_transactions, list_flags, list_recurring, list_transactions_page,
-    list_transfer_reviews, list_transfers, monthly_summary, resolve_transfer_review,
-    rusqlite::Connection, set_category, set_flag_status, set_hidden, set_recurring_status,
-    sidebar_counts, spend_by_category, unpair_transaction,
+    RecurringRow, StarterPlan, TransferPair, TransferReview, TxSort, TxSortColumn, TxTableFilter,
+    ViewFilter, ViewNarrow, apply_rule_from_merchant, apply_starter_pack,
+    count_transactions_filtered, create_account, list_accounts, list_category_transactions,
+    list_flags, list_recurring, list_transactions_page, list_transfer_reviews, list_transfers,
+    monthly_summary, plan_starter_pack, resolve_transfer_review, rusqlite::Connection,
+    set_category, set_flag_status, set_hidden, set_recurring_status, sidebar_counts,
+    spend_by_category, unpair_transaction,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Scrollbar, ScrollbarMode};
@@ -165,7 +167,13 @@ fn app_menus(undo: Option<&str>) -> Vec<Menu> {
             MenuItem::action("Undo last import", UndoLastImport),
             MenuItem::separator(),
             MenuItem::action("Export…", ExportData),
+            // 004 T4 AC5: the transactions table's shown rows as CSV;
+            // the panel's download button is the Linux twin.
+            MenuItem::action("Export table as CSV…", ExportTableCsv),
             MenuItem::action("Restore…", RestoreBackup),
+            // 004 T2 AC3: opens the Categories page's starter-rules
+            // confirm form; the page's header button is the Linux twin.
+            MenuItem::action("Load starter rules…", LoadStarterRules),
             MenuItem::separator(),
             MenuItem::action("Quit", QuitApp),
         ]),
@@ -261,6 +269,21 @@ pub fn init(cx: &mut App) {
         route_to_shell(cx, |this, window, cx| this.restore_backup(window, cx));
     });
     cx.on_action(|_: &QuitApp, cx| cx.quit());
+    // 004 T2 AC3: *File ▸ Load starter rules…* — routed like the file
+    // actions; it shows Categories and opens that page's confirm form.
+    cx.on_action(|_: &LoadStarterRules, cx| {
+        route_to_shell(cx, |this, window, cx| {
+            this.load_starter_rules(window, cx);
+        });
+    });
+    // 004 T4 AC5: *File ▸ Export table as CSV…* — routed like the file
+    // actions; the Transactions panel's download button dispatches the
+    // same action.
+    cx.on_action(|_: &ExportTableCsv, cx| {
+        route_to_shell(cx, |this, window, cx| {
+            this.export_table_csv(window, cx);
+        });
+    });
     // 3.101: *View ▸ Reset dashboard layout* — routed like the file
     // actions, so it works whatever has focus (the dashboard's own
     // button dispatches nothing; it calls the same state method).
@@ -1024,6 +1047,52 @@ impl Shell {
             .update(cx, |p, cx| p.reset_dock_layout(window, cx));
     }
 
+    /// *File ▸ Export table as CSV…* and the Transactions panel's
+    /// download button (004 T4 AC5): write the rows the table shows —
+    /// the dashboard's applied range, accounts and flags, with its
+    /// current narrowing (legend and month selection included) and sort
+    /// — to the chosen path, then toast the row count. The save dialog
+    /// defaults to `financi-<from>-<to>.csv`; cancelling says nothing.
+    /// A read-only job, so unlike the zip export it blocks no writes.
+    pub(super) fn export_table_csv(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (filter, narrow, table_filter) = {
+            let dash = self.dashboard.read(cx);
+            // The table's own query triple: `export_filtered_csv`'s
+            // `narrow` overrides `table_filter.narrow`, so pass the
+            // effective one — the narrowing the rows on screen ran with.
+            let table_filter = dash.filter.table_filter();
+            let narrow = table_filter.narrow.clone();
+            (dash.view_filter.clone(), narrow, table_filter)
+        };
+        let (dir, name) = export_table_default_path(&filter);
+        let response = cx.prompt_for_new_path(&dir, Some(&name));
+        let db = self.db.clone();
+        // Detached like the zip export: the prompt's result must arrive
+        // whatever the user did meanwhile.
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = match response.await {
+                Ok(Ok(Some(dest))) => Some(dest),
+                _ => None,
+            };
+            let result = match chosen {
+                Some(dest) => Some(
+                    on_db(&db, move |conn| {
+                        export::export_filtered_csv(conn, &filter, &narrow, &table_filter, &dest)
+                    })
+                    .await,
+                ),
+                None => None,
+            };
+            let _ = this.update_in(cx, |this, _window, cx| match result {
+                Some(Ok(count)) => this.notify_ok(format!("Exported {count} rows"), cx),
+                Some(Err(err)) => this.notify_err(format!("Export failed: {err}"), cx),
+                // Cancelled prompt: nothing happened, nothing to say.
+                None => {}
+            });
+        })
+        .detach();
+    }
+
     // -- Forwarders (3.79): the file actions live on the Imports page and
     // transfer pairing on the Transfers page; the global action listeners
     // and the drag-and-drop target reach them through here.
@@ -1049,6 +1118,15 @@ impl Shell {
     pub(super) fn restore_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.imports
             .update(cx, |p, cx| p.restore_backup(window, cx));
+    }
+
+    /// *File ▸ Load starter rules…* (004 T2 AC3): show the Categories
+    /// page and open its starter-rules confirm form. `go_page` runs
+    /// first, so its transient-clearing cannot eat the just-opened form.
+    pub(super) fn load_starter_rules(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_page(Page::Categories, cx);
+        self.categories_view
+            .update(cx, |p, cx| p.open_starter_form(window, cx));
     }
 
     pub(super) fn unpair_row(

@@ -1096,6 +1096,12 @@ impl Render for CategoriesPage {
                     cx.notify();
                     return;
                 }
+                // 004 T2: the starter-rules dialog is one more Escape
+                // layer, like the new-category form.
+                if this.starter_preview.take().is_some() {
+                    cx.notify();
+                    return;
+                }
                 if this.new_category_open {
                     this.new_category_open = false;
                     cx.notify();
@@ -1129,6 +1135,19 @@ impl Render for CategoriesPage {
                     "Categories",
                     count_text,
                     vec![
+                        // 004 T2 AC3: the starter-rules twin of the File
+                        // menu item (the Linux path). Outline — the
+                        // new-category button keeps the page's only
+                        // primary (D12).
+                        Button::new("load-starter-rules")
+                            .label(LOAD_STARTER_RULES)
+                            .debug_selector(move || format!("label:{LOAD_STARTER_RULES}"))
+                            .outline()
+                            .flex_shrink_0()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_starter_form(window, cx);
+                            }))
+                            .into_any_element(),
                         Button::new("new-category")
                             .icon(IconName::Plus)
                             .label(NEW_CATEGORY)
@@ -1189,6 +1208,62 @@ impl Render for CategoriesPage {
                                 .on_click(
                                     cx.listener(|this, _, window, cx| this.add_parent(window, cx)),
                                 ),
+                        ),
+                )
+            })
+            // 004 T2 AC3: the starter-rules confirm form, same in-page
+            // pattern as the new-category form (D8 forbids modals): the
+            // plan's summary line, the Create-missing-categories checkbox
+            // (on by default), and Cancel/Load in macOS order.
+            .when_some(self.starter_preview.clone(), |page, plan| {
+                page.child(
+                    inline_form(cx)
+                        .debug_selector(|| "cat:starter-form".into())
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .gap_1()
+                                .child(field_label(muted, "Starter rules"))
+                                .child(
+                                    div()
+                                        .debug_selector(|| "cat:starter-summary".into())
+                                        .text_sm()
+                                        .child(format!(
+                                            "{} rules · {} new categories · \
+                                             categorizes {} transactions",
+                                            plan.rules.len(),
+                                            plan.new_categories.len(),
+                                            plan.would_categorize,
+                                        )),
+                                ),
+                        )
+                        .child(
+                            checkbox("starter-create-missing")
+                                .label("Create missing categories")
+                                .checked(self.starter_create_missing)
+                                .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                    let on = *on;
+                                    this.starter_create_missing = on;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("cancel-starter-rules")
+                                .label("Cancel")
+                                .debug_selector(|| "cat:starter-form-cancel".into())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.starter_preview = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("starter-rules-load")
+                                .label("Load")
+                                .debug_selector(|| "cat:starter-load".into())
+                                .primary()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.confirm_starter_pack(window, cx);
+                                })),
                         ),
                 )
             })
