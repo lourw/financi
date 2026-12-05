@@ -86,7 +86,8 @@ fn seed_paired_transfer(conn: &financi_db::rusqlite::Connection) -> (i64, i64) {
 
 /// 3.26: `n` independent ties — each debit has two equal credits, so the
 /// engine opens one review per tie and the review list overflows.
-fn seed_transfer_ties(conn: &financi_db::rusqlite::Connection, n: usize) {
+/// 015 T1: `pub(super)` so `perf.rs` seeds its scale fixture with it.
+pub(super) fn seed_transfer_ties(conn: &financi_db::rusqlite::Connection, n: usize) {
     let alpha = create_account(conn, "simplii", "Alpha Chequing", AccountKind::Chequing).unwrap();
     let beta = create_account(conn, "simplii", "Beta Savings", AccountKind::Savings).unwrap();
     let ai = seed_import(conn, alpha);
@@ -535,4 +536,47 @@ fn unpairing_a_row_clears_both_sides_and_they_stay_apart(cx: &mut TestAppContext
         let rows = table_rows(&shell, cx);
         assert!(rows.iter().all(|r| r.transfer_pair_id.is_none()));
     });
+}
+
+/// 015 T1 AC1: a pure scroll rebuilds neither the review list's items nor
+/// its size table. The page caches the pair behind a generation bumped
+/// only when the reviews or the collapsed set move, so the first transfers
+/// frame builds exactly once (`DATALIST_SIZES_BUILT` is the size-table
+/// build counter — items, sizes, the candidate list and the amounts map
+/// are all built together inside `DataListCache::get_or_build`) and
+/// wheel/repaint frames reuse the `Rc`s.
+#[gpui::test]
+fn transfers_scroll_does_not_rebuild_items(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| seed_transfer_ties(conn, 2_000));
+    wait_until(cx, "2000 reviews", |cx| {
+        shell.read(cx).catalog.read(cx).snap.reviews.len() == 2_000
+    });
+    let before = crate::ui::widgets::DATALIST_SIZES_BUILT.with(|c| c.get());
+    // The page has never been shown: showing it renders it — one build
+    // of the items and the size table for the 2 000 review groups.
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Transfers, cx)));
+    draw_frame(cx, handle);
+    assert_eq!(
+        crate::ui::widgets::DATALIST_SIZES_BUILT.with(|c| c.get()) - before,
+        1,
+        "showing the reviews builds the items and the size table exactly once"
+    );
+    // A real wheel over the list moves it…
+    let at = viewport_centre(bounds(cx, handle, "transfers:list"));
+    wheel(cx, handle, at, 0., -400.);
+    draw_frame(cx, handle);
+    assert!(
+        f32::from(cx.update(|cx| shell.read(cx).transfers.read(cx).scroll.offset().y)) < 0.,
+        "the list actually scrolled"
+    );
+    // …and an unrelated redraw follows: the reviews did not change, so
+    // neither frame rebuilt the items, the size table, the candidates or
+    // the amounts.
+    cx.update(|cx| shell.update(cx, |_, cx| cx.notify()));
+    draw_frame(cx, handle);
+    assert_eq!(
+        crate::ui::widgets::DATALIST_SIZES_BUILT.with(|c| c.get()),
+        before + 1,
+        "scroll and repaint frames must rebuild neither the items nor the sizes"
+    );
 }

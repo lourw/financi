@@ -5,6 +5,7 @@ use super::*;
 use crate::ui::page::{Cancel, PageEntity, PageEvent, watch_catalog};
 use crate::ui::widgets::*;
 use financi_db::export;
+use financi_db::import::NearMatch;
 
 fn now_iso() -> String {
     chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string()
@@ -62,6 +63,11 @@ pub(crate) fn export_table_default_path(range: &ViewFilter) -> (PathBuf, String)
 
 pub struct ImportHistoryTable {
     pub(super) rows: Vec<ImportEntry>,
+    /// One row's display cells, formatted once when the history loads
+    /// (015 T2, the dashboard table's 3.85 `set_rows` pattern):
+    /// `render_td` clones a `SharedString` from here instead of
+    /// re-formatting per paint.
+    cells: Vec<HistoryRowCells>,
     /// The import whose Undo button is waiting for its second click.
     pub(super) confirm_id: Option<i64>,
     /// Widths of the two flexible columns (`File`, `Account`), kept in
@@ -73,6 +79,17 @@ pub struct ImportHistoryTable {
     /// the label measured at construction (3.86).
     pub(super) undo_col_w: f32,
     pub(super) on_undo: UndoFn,
+    /// How many times the display cells were built (015 T2, the
+    /// dashboard table's counter): only [`ImportHistoryTable::set_rows`]
+    /// bumps it (3.85).
+    #[cfg(test)]
+    pub(super) cells_built: std::cell::Cell<usize>,
+}
+
+/// One history row's cached display text, columns 0..5 — the Undo
+/// column paints a button, not text (015 T2).
+struct HistoryRowCells {
+    text: [SharedString; 5],
 }
 
 /// Callback from the history table's Undo button back to the [`Shell`].
@@ -87,6 +104,30 @@ impl ImportHistoryTable {
         match (&entry.first_date, &entry.last_date) {
             (Some(first), Some(last)) => flow::date_range(first, last),
             _ => "—".into(),
+        }
+    }
+
+    /// Mirror a loaded history list, formatting every row's cells once
+    /// (015 T2, like the dashboard table's `set_rows`); `render_td` only
+    /// clones from them after this.
+    pub(super) fn set_rows(&mut self, rows: Vec<ImportEntry>) {
+        self.cells = rows.iter().map(Self::row_cells).collect();
+        #[cfg(test)]
+        self.cells_built.set(self.cells_built.get() + 1);
+        self.rows = rows;
+    }
+
+    /// One row's display cells, shared by every load so the formatting
+    /// lives in exactly one place.
+    fn row_cells(entry: &ImportEntry) -> HistoryRowCells {
+        HistoryRowCells {
+            text: [
+                Self::time(entry).into(),
+                entry.file_name.clone().into(),
+                entry.account.clone().into(),
+                entry.rows_added.to_string().into(),
+                Self::dates(entry).into(),
+            ],
         }
     }
 }
@@ -122,16 +163,8 @@ impl TableDelegate for ImportHistoryTable {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let entry = &self.rows[row_ix];
-        let text = match col_ix {
-            0 => Self::time(entry),
-            1 => entry.file_name.clone(),
-            2 => entry.account.clone(),
-            3 => entry.rows_added.to_string(),
-            4 => Self::dates(entry),
-            _ => String::new(),
-        };
         if col_ix == 5 {
+            let entry = &self.rows[row_ix];
             // The Undo column (3.32): a `h_full` marker spans the cell's
             // content box on every row, so tests can pin the button's
             // vertical centring and that the newest row is no taller than
@@ -177,6 +210,9 @@ impl TableDelegate for ImportHistoryTable {
                 .debug_selector(move || format!("history:undo-cell:{row_ix}"))
                 .into_any_element();
         }
+        // 015 T2: the cells were formatted when the history loaded —
+        // painting a text cell is one `SharedString` clone.
+        let text = self.cells[row_ix].text[col_ix].clone();
         if col_ix == 1 || col_ix == 2 {
             // The flexible columns truncate (3.20): a long file name or
             // account name ends in an ellipsis instead of pushing the
@@ -244,6 +280,14 @@ pub struct ImportPanel {
 }
 
 pub(super) const NEW_ACCOUNT: &str = "+ New account…";
+
+/// 015 T2 AC3: a near-match review longer than this renders through the
+/// shared virtualized [`DataList`](ui-conventions, *Lists*) instead of
+/// building one element tree per pair.
+const NEAR_MATCHES_VIRTUAL: usize = 50;
+/// The virtualized review's viewport, in rows: longer reviews scroll
+/// inside it, so a huge plan cannot push the history table off the page.
+const NEAR_MATCH_LIST_ROWS: usize = 8;
 
 impl EventEmitter<ImportEvent> for ImportPanel {}
 
@@ -542,6 +586,56 @@ impl ImportPanel {
         }
         cx.notify();
     }
+
+    /// One suspected pair (4.3): both sides on one compact line with the
+    /// Same/Different choice. Shared by the inline review and the
+    /// virtualized one (015 T2), so the two can never drift.
+    fn near_match_row(m: &NearMatch, same: bool, cx: &Context<Self>) -> AnyElement {
+        let key = (m.source_line, m.existing_id);
+        let side = |label: &str, date: &str, cents: i64, desc: &str| {
+            div().text_xs().min_w_0().child(format!(
+                "{label} {} · {} · {}",
+                date,
+                flow::money(cents),
+                financi_core::parse::merchant(desc)
+            ))
+        };
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(side(
+                "new",
+                &m.new_date,
+                m.new_amount_cents,
+                &m.new_description_raw,
+            ))
+            .child(side(
+                "existing",
+                &m.existing_date,
+                m.existing_amount_cents,
+                &m.existing_description_raw,
+            ))
+            .child(div().flex_1())
+            .child(
+                Button::new(SharedString::from(format!(
+                    "near-same-{}-{}",
+                    m.source_line, m.existing_id
+                )))
+                .label("Same charge")
+                .when(same, |b| b.primary())
+                .on_click(cx.listener(move |this, _, _, cx| this.set_same_charge(key, true, cx))),
+            )
+            .child(
+                Button::new(SharedString::from(format!(
+                    "near-different-{}-{}",
+                    m.source_line, m.existing_id
+                )))
+                .label("Different charge")
+                .when(!same, |b| b.primary())
+                .on_click(cx.listener(move |this, _, _, cx| this.set_same_charge(key, false, cx))),
+            )
+            .into_any_element()
+    }
 }
 
 impl Render for ImportPanel {
@@ -603,70 +697,69 @@ impl Render for ImportPanel {
 
         // Near-match review (4.3): each suspected pair on one compact line
         // with a Same/Different choice; the default is Different, so an
-        // unreviewed row imports as new.
+        // unreviewed row imports as new. A review longer than
+        // [`NEAR_MATCHES_VIRTUAL`] renders through the shared virtualized
+        // list, so a huge re-export builds only the visible rows (015 T2).
         let near_matches: AnyElement = match &self.plan {
             PlanState::Ready(s) if !s.near_matches.is_empty() => {
-                let rows: Vec<AnyElement> = s
-                    .near_matches
-                    .iter()
-                    .map(|m| {
-                        let key = (m.source_line, m.existing_id);
-                        let same = self.same_charges.contains(&key);
-                        let side = |label: &str, date: &str, cents: i64, desc: &str| {
-                            div().text_xs().min_w_0().child(format!(
-                                "{label} {} · {} · {}",
-                                date,
-                                flow::money(cents),
-                                financi_core::parse::merchant(desc)
-                            ))
-                        };
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(side(
-                                "new",
-                                &m.new_date,
-                                m.new_amount_cents,
-                                &m.new_description_raw,
-                            ))
-                            .child(side(
-                                "existing",
-                                &m.existing_date,
-                                m.existing_amount_cents,
-                                &m.existing_description_raw,
-                            ))
-                            .child(div().flex_1())
-                            .child(
-                                Button::new(SharedString::from(format!(
-                                    "near-same-{}-{}",
-                                    m.source_line, m.existing_id
-                                )))
-                                .label("Same charge")
-                                .when(same, |b| b.primary())
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| this.set_same_charge(key, true, cx),
-                                )),
-                            )
-                            .child(
-                                Button::new(SharedString::from(format!(
-                                    "near-different-{}-{}",
-                                    m.source_line, m.existing_id
-                                )))
-                                .label("Different charge")
-                                .when(!same, |b| b.primary())
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| this.set_same_charge(key, false, cx),
-                                )),
-                            )
-                            .into_any_element()
-                    })
-                    .collect();
+                let list: AnyElement = if s.near_matches.len() > NEAR_MATCHES_VIRTUAL {
+                    let rows = s.near_matches.clone();
+                    let items: Vec<DataItem> = rows
+                        .iter()
+                        .enumerate()
+                        .map(|(ix, m)| DataItem::Row {
+                            id: ix,
+                            selected: false,
+                            selector: format!(
+                                "imports:near-match:{}-{}",
+                                m.source_line, m.existing_id
+                            ),
+                        })
+                        .collect();
+                    // Each line paints the single-cell form — the inline
+                    // row's own `h_flex` spanning the row — so these two
+                    // columns only name the review's shape, and their
+                    // heading is hidden.
+                    let columns = vec![
+                        DataCol::new("New", Col::Flex, ColAlign::Left),
+                        DataCol::new("Existing", Col::Fixed(0.), ColAlign::Left),
+                    ];
+                    div()
+                        .w_full()
+                        .min_h_0()
+                        .max_h(px(NEAR_MATCH_LIST_ROWS as f32 * LIST_ROW_HEIGHT))
+                        .overflow_hidden()
+                        .debug_selector(|| "imports:near-list".to_string())
+                        .child(
+                            DataList::new(cx.entity(), columns, items)
+                                .hide_heading()
+                                .selector("imports:near-list")
+                                .cells(move |this, item, _measuring, _window, cx| {
+                                    let DataItem::Row { id, .. } = item else {
+                                        return Vec::new();
+                                    };
+                                    let m = &rows[*id];
+                                    let same =
+                                        this.same_charges.contains(&(m.source_line, m.existing_id));
+                                    vec![Self::near_match_row(m, same, cx).into()]
+                                }),
+                        )
+                        .into_any_element()
+                } else {
+                    v_flex()
+                        .gap_1()
+                        .children(s.near_matches.iter().map(|m| {
+                            let same = self.same_charges.contains(&(m.source_line, m.existing_id));
+                            Self::near_match_row(m, same, cx)
+                        }))
+                        .into_any_element()
+                };
                 v_flex()
                     .gap_1()
                     .child(div().text_sm().text_color(muted).child(
                         "Possible changed charges — pick Same charge to replace the existing row:",
                     ))
-                    .children(rows)
+                    .child(list)
                     .into_any_element()
             }
             _ => div().into_any_element(),
@@ -972,12 +1065,15 @@ impl ImportsPage {
             TableState::new(
                 ImportHistoryTable {
                     rows: Vec::new(),
+                    cells: Vec::new(),
                     confirm_id: None,
                     // 3.86: start collapsed; the `history:container`
                     // bounds probe feeds the real width on the first frame.
                     flex_widths: history_flex_widths(0., undo_col_w),
                     undo_col_w,
                     on_undo,
+                    #[cfg(test)]
+                    cells_built: std::cell::Cell::new(0),
                 },
                 window,
                 cx,
@@ -1023,7 +1119,7 @@ impl ImportsPage {
         let history = self.import_history.clone();
         self.history_table.update(cx, |t, cx| {
             let delegate = t.delegate_mut();
-            delegate.rows = history;
+            delegate.set_rows(history);
             delegate.confirm_id = confirm;
             t.refresh(cx);
         });

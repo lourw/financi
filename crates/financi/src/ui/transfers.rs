@@ -1,6 +1,7 @@
 //! The Transfers page (3.62), a page entity since 3.79.
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 
 use financi_db::TransferCandidate;
 
@@ -32,12 +33,28 @@ pub(super) struct TransfersPage {
     /// The `Catalog` subscription (3.79); lives as long as the page.
     _catalog: Subscription,
     // -- State (3.74).
-    pub(super) transfer_reviews: Vec<TransferReview>,
+    /// 015 T1: shared with the render frame — `render` clones the `Rc`
+    /// instead of deep-cloning every review and candidate.
+    pub(super) transfer_reviews: Rc<Vec<TransferReview>>,
     /// 21 T2: the transfers list — paired transfers and unpaired
     /// transfer rows, newest first (the catalog's `list_transfers`).
     pub(super) transfers: Vec<TransferPair>,
     /// Review ids whose candidate rows are hidden (3.89).
     collapsed: HashSet<i64>,
+    /// 015 T1 AC1: bumped by everything the review list is a pure
+    /// function of — a fresh review list landing (`apply`) and a collapse
+    /// (`toggle_review`) — and the items cache's fingerprint.
+    items_gen: u64,
+    /// 015 T1 AC1: the review list's items and size table, rebuilt only
+    /// when `items_gen` changes (the queue page's pattern), so a scroll
+    /// or unrelated repaint frame shares both `Rc`s.
+    items_cache: DataListCache,
+    /// The flat candidate list the row cells and actions index — rebuilt
+    /// in the same pass as the items (also inside `items_cache`).
+    candidates: RefCell<Rc<Vec<(i64, TransferCandidate)>>>,
+    /// Group header amounts by review id — a map lookup in the header
+    /// cells, where the old code scanned a Vec per header (015 T1).
+    amounts: RefCell<Rc<HashMap<i64, i64>>>,
     /// Keeps the list's scroll position across re-renders (3.89).
     pub(super) scroll: VirtualListScrollHandle,
     /// 21 T2: the transfers list's own handle (one per list).
@@ -73,8 +90,11 @@ impl PageEntity for TransfersPage {
 
     fn apply(&mut self, cx: &mut Context<Self>) {
         let snap = &self.catalog.read(cx).snap;
-        self.transfer_reviews = snap.reviews.clone();
+        self.transfer_reviews = Rc::new(snap.reviews.clone());
         self.transfers = snap.transfers.clone();
+        // 015 T1: the review list moved — the next frame rebuilds the
+        // items, the candidate list and the amounts off the new gen.
+        self.items_gen += 1;
     }
 }
 
@@ -97,9 +117,13 @@ impl TransfersPage {
             dirty: true,
             focus_pending: false,
             _catalog,
-            transfer_reviews: Vec::new(),
+            transfer_reviews: Rc::new(Vec::new()),
             transfers: Vec::new(),
             collapsed: HashSet::new(),
+            items_gen: 0,
+            items_cache: DataListCache::new(),
+            candidates: RefCell::new(Rc::new(Vec::new())),
+            amounts: RefCell::new(Rc::new(HashMap::new())),
             scroll: VirtualListScrollHandle::new(),
             pairs_scroll: VirtualListScrollHandle::new(),
         }
@@ -173,10 +197,12 @@ impl TransfersPage {
 
     /// 3.89: show or hide one review's candidate rows — the group
     /// header's chevron calls this through the [`DataList`] toggle.
+    /// 015 T1: the collapsed set feeds the items, so the cache's gen moves.
     fn toggle_review(&mut self, transaction_id: i64, _window: &mut Window, cx: &mut Context<Self>) {
         if !self.collapsed.remove(&transaction_id) {
             self.collapsed.insert(transaction_id);
         }
+        self.items_gen += 1;
         cx.notify();
     }
 
@@ -225,51 +251,52 @@ impl TransfersPage {
     /// a collapsible group header per open review over the review's
     /// candidate rows, each with a hover-revealed *Pair* button and a
     /// *Not a transfer* action on the header.
-    fn reviews_section(
-        &mut self,
-        reviews: Vec<TransferReview>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        // One flat candidate list for the row cells and actions to
-        // index, and the list's lines: a group header per review
-        // followed by its candidates unless the group is collapsed.
-        let mut candidates: Vec<(i64, TransferCandidate)> = Vec::new();
-        let mut items: Vec<DataItem> = Vec::new();
-        for r in &reviews {
-            let txn = r.transaction_id;
-            let collapsed = self.collapsed.contains(&txn);
-            items.push(DataItem::Group {
-                id: txn,
-                collapsed,
-                name: r.description.clone().into(),
-                count: Some(flow::count(r.candidates.len() as i64).into()),
-                selector: format!("transfers:review:{txn}"),
-            });
-            for c in &r.candidates {
-                candidates.push((txn, c.clone()));
-                if !collapsed {
-                    items.push(DataItem::Row {
-                        id: candidates.len() - 1,
-                        selected: false,
-                        selector: format!("transfers:candidate:{txn}:{}", c.id),
-                    });
+    fn reviews_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        // 015 T1 AC1: the items, the flat candidate list the row cells
+        // and actions index, and the group amounts ride on one cache —
+        // rebuilt in a single pass only when `items_gen` moves (a review
+        // change or a collapse). A scroll or unrelated repaint frame
+        // shares the `Rc`s and builds nothing (build-counter test).
+        let (items, sizes) = self.items_cache.get_or_build(self.items_gen, || {
+            let mut candidates: Vec<(i64, TransferCandidate)> = Vec::new();
+            let mut items: Vec<DataItem> = Vec::new();
+            let mut amounts: HashMap<i64, i64> = HashMap::new();
+            for r in self.transfer_reviews.iter() {
+                let txn = r.transaction_id;
+                let collapsed = self.collapsed.contains(&txn);
+                items.push(DataItem::Group {
+                    id: txn,
+                    collapsed,
+                    name: r.description.clone().into(),
+                    count: Some(flow::count(r.candidates.len() as i64).into()),
+                    selector: format!("transfers:review:{txn}"),
+                });
+                for c in &r.candidates {
+                    candidates.push((txn, c.clone()));
+                    if !collapsed {
+                        items.push(DataItem::Row {
+                            id: candidates.len() - 1,
+                            selected: false,
+                            selector: format!("transfers:candidate:{txn}:{}", c.id),
+                        });
+                    }
                 }
+                amounts.insert(txn, r.amount_cents);
             }
-        }
-        // Amounts per group, for the header's trailing amount.
-        let review_amounts: Vec<(i64, i64)> = reviews
-            .iter()
-            .map(|r| (r.transaction_id, r.amount_cents))
-            .collect();
+            *self.candidates.borrow_mut() = Rc::new(candidates);
+            *self.amounts.borrow_mut() = Rc::new(amounts);
+            items
+        });
+        let candidates = self.candidates.borrow().clone();
+        let amounts = self.amounts.borrow().clone();
         let columns = vec![
             DataCol::new("Date", Col::Fixed(110.), ColAlign::Left),
             DataCol::new("Account", Col::Fixed(200.), ColAlign::Left),
             DataCol::new("Description", Col::Flex, ColAlign::Left),
             DataCol::new("Amount", Col::Fixed(120.), ColAlign::Right),
         ];
-        let candidates = Rc::new(candidates);
-        let review_amounts = Rc::new(review_amounts);
         let list = DataList::new(cx.entity(), columns, items)
+            .sizes(sizes)
             .cells({
                 let candidates = candidates.clone();
                 move |_, item, _measuring, _, _| match item {
@@ -289,11 +316,8 @@ impl TransfersPage {
                         ]
                     }
                     DataItem::Group { id, .. } => {
-                        let amount = review_amounts
-                            .iter()
-                            .find(|(t, _)| *t == *id)
-                            .map(|(_, a)| *a)
-                            .unwrap_or(0);
+                        // 015 T1: a map lookup, not the old O(N) scan.
+                        let amount = amounts.get(id).copied().unwrap_or(0);
                         vec![div().child(flow::money(amount)).into_any_element().into()]
                     }
                 }
@@ -449,6 +473,8 @@ impl Render for TransfersPage {
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
         let muted = cx.theme().muted_foreground;
+        // 015 T1: the reviews clone is an `Rc` bump; the section reads
+        // the mirror (and the caches) off `self`.
         let reviews = self.transfer_reviews.clone();
         let pairs = self.transfers.clone();
         let body: AnyElement = if reviews.is_empty() && pairs.is_empty() {
@@ -472,7 +498,7 @@ impl Render for TransfersPage {
             // sections split the page when both show.
             let mut sections: Vec<AnyElement> = Vec::new();
             if !reviews.is_empty() {
-                sections.push(self.reviews_section(reviews, cx));
+                sections.push(self.reviews_section(cx));
             }
             if !pairs.is_empty() {
                 sections.push(self.pairs_section(pairs, cx));

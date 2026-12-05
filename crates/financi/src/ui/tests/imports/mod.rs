@@ -17,6 +17,7 @@ mod file_menu;
 mod layout;
 mod panel_lifecycle;
 mod restore;
+mod scroll_cost;
 mod undo;
 
 /// Seed three imports, oldest first, so the history table has several rows

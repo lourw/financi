@@ -1,0 +1,158 @@
+{
+  "version": 1,
+  "id": 15,
+  "slug": "review-transfers-imports-and-small-lists",
+  "title": "Review Transfers, Imports and small lists for scroll cost",
+  "kind": "perf",
+  "scope": "ui",
+  "priority": 3,
+  "status": "merged",
+  "park_reason": "",
+  "base": "616c8b512a2385ab0ba930c36e926567b2200d36",
+  "created": 1795850105.8335042,
+  "updated": 1796478749.1157918,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Cache Transfers items and index group amounts",
+      "covers": "AC1,AC4",
+      "deps": "",
+      "status": "verified",
+      "sha": "67f7a2247590a283771e5e1d1257a2828c90b80a",
+      "note": "Rc'd reviews + fingerprinted items/candidates/amounts cache + HashMap amounts on Transfers; scroll-rebuild test (red→green) and ignored 2 000-review perf test added; gate PASS (fmt, lint, test).",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Pre-format Imports history cells and virtualize long near-match lists",
+      "covers": "AC2,AC3",
+      "deps": "",
+      "status": "verified",
+      "sha": "d320b1d0a10e28673bc4053f13c3476a6fbd0fff",
+      "note": "History cells pre-formatted via set_rows (AC2) and near-matches \u003e50 virtualized through DataList (AC3); fixed the interrupted attempt's clippy/fmt issues; gate PASS (format, lint, test).",
+      "fixes": 1
+    }
+  ],
+  "usage": {
+    "runs": 7,
+    "cost_usd": 0,
+    "secs": 6015.970674765,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1795850105.8347776,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1795850105.8633673,
+      "kind": "doc",
+      "msg": "imported plan (2 tasks)"
+    },
+    {
+      "ts": 1795850105.866002,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1796472732.2842925,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1796472732.314777,
+      "task": 1,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/tests/perf.rs:225-242` → `crates/financi/src/ui/tests/perf.rs:270-287`"
+    },
+    {
+      "ts": 1796473246.3152742,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796475145.1058376,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796475151.5131774,
+      "task": 1,
+      "kind": "commit",
+      "msg": "67f7a224 3 files changed, 147 insertions(+), 47 deletions(-)"
+    },
+    {
+      "ts": 1796475489.2794201,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796475492.4224632,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796475492.4450908,
+      "task": 2,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/imports.rs:80-120` → `crates/financi/src/ui/imports.rs:99-139`"
+    },
+    {
+      "ts": 1796475492.4533536,
+      "task": 2,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/dashboard/table.rs:420-451` → `crates/financi/src/ui/dashboard/table.rs:468-499`"
+    },
+    {
+      "ts": 1796477428.002511,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796478251.2266917,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796478256.758321,
+      "task": 2,
+      "kind": "commit",
+      "msg": "d320b1d0 3 files changed, 312 insertions(+), 67 deletions(-)"
+    },
+    {
+      "ts": 1796478613.3600075,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796478617.6801445,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796478617.683313,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796478735.6824095,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1796478749.1170704,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}
