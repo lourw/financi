@@ -11,8 +11,8 @@
 //! In is money in for both. Revisit when a real Visa export arrives.
 
 use financi_core::{
-    AccountKey, AccountKind, ParseError, RawRecord, RawTransaction, RowHash, StatementParser,
-    parse, row_hash,
+    AccountKey, AccountKind, ParseError, RawFile, RawRecord, RawTransaction, RowHash,
+    StatementParser, parse, row_hash,
 };
 
 const HEADER: [&str; 4] = ["Date", "Transaction Details", "Funds Out", "Funds In"];
@@ -51,12 +51,19 @@ impl StatementParser for Simplii {
         "simplii"
     }
 
+    fn display_name(&self) -> &'static str {
+        "Simplii Financial"
+    }
+
     fn account_kinds(&self) -> &'static [AccountKind] {
         &[AccountKind::Chequing, AccountKind::CreditCard]
     }
 
-    fn detect(&self, header: &[String]) -> bool {
-        header.len() == HEADER.len() && header.iter().zip(HEADER).all(|(h, e)| h.trim() == e)
+    fn detect(&self, file: &RawFile) -> Option<usize> {
+        // No preamble: the header is the first row.
+        (file.header.len() == HEADER.len()
+            && file.header.iter().zip(HEADER).all(|(h, e)| h.trim() == e))
+        .then_some(0)
     }
 
     fn map(&self, record: &RawRecord) -> Result<RawTransaction, ParseError> {
@@ -158,9 +165,13 @@ mod tests {
 
     #[test]
     fn detects_spaced_header_only() {
-        let h = |s: &str| s.split(',').map(String::from).collect::<Vec<_>>();
-        assert!(Simplii.detect(&h(RAW_HEADER)));
-        assert!(!Simplii.detect(&h("Date,Date Processed,Description,Amount")));
+        let h = |s: &str| RawFile::header_only(s.split(',').map(String::from).collect::<Vec<_>>());
+        assert_eq!(Simplii.detect(&h(RAW_HEADER)), Some(0));
+        assert!(
+            Simplii
+                .detect(&h("Date,Date Processed,Description,Amount"))
+                .is_none()
+        );
     }
 
     #[test]

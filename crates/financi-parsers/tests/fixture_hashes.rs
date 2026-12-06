@@ -14,7 +14,7 @@ fn key() -> AccountKey {
 
 fn digest(bytes: &[u8]) -> (usize, String) {
     let file = read_raw_file(bytes).expect("fixture parses");
-    let parser = financi_parsers::detect(&file.header).expect("fixture detected");
+    let parser = financi_parsers::detect(&file).expect("fixture detected");
     let mut hasher = Sha256::new();
     for r in &file.records {
         hasher.update(parser.row_hash(&key(), r).0.as_bytes());

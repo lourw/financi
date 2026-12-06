@@ -15,7 +15,7 @@ fn check(env: &str, expected_parser: &str, kind: AccountKind) {
         return;
     };
     let file = read_raw_file(&std::fs::read(&path).unwrap()).unwrap();
-    let parser = financi_parsers::detect(&file.header).expect("format detected");
+    let parser = financi_parsers::detect(&file).expect("format detected");
     assert_eq!(parser.id(), expected_parser);
     let failures: Vec<_> = file
         .records

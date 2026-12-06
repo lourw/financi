@@ -13,7 +13,7 @@ fn basic_export_parses_completely() {
     let file = read_raw_file(&fixture("basic.csv")).unwrap();
     assert!(!file.trailing_newline, "Amex exports end without a newline");
 
-    let parser = financi_parsers::detect(&file.header).expect("detected as amex");
+    let parser = financi_parsers::detect(&file).expect("detected as amex");
     assert_eq!(parser.id(), "amex");
 
     let txns: Vec<_> = file
@@ -50,7 +50,7 @@ fn identical_charges_share_a_hash() {
 #[test]
 fn bad_row_is_reported_by_line() {
     let file = read_raw_file(&fixture("bad_date.csv")).unwrap();
-    let parser = financi_parsers::detect(&file.header).unwrap();
+    let parser = financi_parsers::detect(&file).unwrap();
     let errors: Vec<_> = file
         .records
         .iter()
@@ -76,7 +76,7 @@ fn crlf_bom_fixture_parses() {
         ["Date", "Date Processed", "Description", "Amount"]
     );
 
-    let parser = financi_parsers::detect(&file.header).expect("detected as amex");
+    let parser = financi_parsers::detect(&file).expect("detected as amex");
     let txns: Vec<_> = file
         .records
         .iter()
@@ -95,7 +95,7 @@ fn crlf_bom_fixture_parses() {
 fn stray_quote_row_does_not_swallow_the_file() {
     // `BEST BUY 55" TV` used to open a quote and eat the rest of the file.
     let file = read_raw_file(&fixture("stray_quotes.csv")).unwrap();
-    let parser = financi_parsers::detect(&file.header).expect("detected as amex");
+    let parser = financi_parsers::detect(&file).expect("detected as amex");
     assert_eq!(file.records.len(), 3, "the blank line is skipped");
     assert_eq!(file.records[0].fields[2], "BEST BUY 55\" TV    TORONTO");
 
@@ -153,5 +153,5 @@ fn same_rows_hash_identically_across_line_ending_and_bom_variants() {
 #[test]
 fn unknown_header_is_not_detected() {
     let file = read_raw_file(b"Posted,Payee,Debit,Credit\n2026-11-05,X,1.00,").unwrap();
-    assert!(financi_parsers::detect(&file.header).is_none());
+    assert!(financi_parsers::detect(&file).is_none());
 }

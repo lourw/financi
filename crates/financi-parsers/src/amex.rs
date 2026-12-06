@@ -7,8 +7,8 @@
 //! settles.
 
 use financi_core::{
-    AccountKey, AccountKind, ParseError, RawRecord, RawTransaction, RowHash, StatementParser,
-    parse, row_hash,
+    AccountKey, AccountKind, ParseError, RawFile, RawRecord, RawTransaction, RowHash,
+    StatementParser, parse, row_hash,
 };
 
 const HEADER: [&str; 4] = ["Date", "Date Processed", "Description", "Amount"];
@@ -31,12 +31,19 @@ impl StatementParser for Amex {
         "amex"
     }
 
+    fn display_name(&self) -> &'static str {
+        "American Express"
+    }
+
     fn account_kinds(&self) -> &'static [AccountKind] {
         &[AccountKind::CreditCard]
     }
 
-    fn detect(&self, header: &[String]) -> bool {
-        header.len() == HEADER.len() && header.iter().zip(HEADER).all(|(h, e)| h.trim() == e)
+    fn detect(&self, file: &RawFile) -> Option<usize> {
+        // No preamble: the header is the first row.
+        (file.header.len() == HEADER.len()
+            && file.header.iter().zip(HEADER).all(|(h, e)| h.trim() == e))
+        .then_some(0)
     }
 
     fn map(&self, record: &RawRecord) -> Result<RawTransaction, ParseError> {
@@ -118,14 +125,21 @@ mod tests {
 
     #[test]
     fn detects_header_and_rejects_others() {
-        let h = |s: &str| s.split(',').map(String::from).collect::<Vec<_>>();
-        assert!(Amex.detect(&h("Date,Date Processed,Description,Amount")));
-        assert!(
+        let h = |s: &str| RawFile::header_only(s.split(',').map(String::from).collect::<Vec<_>>());
+        assert_eq!(
+            Amex.detect(&h("Date,Date Processed,Description,Amount")),
+            Some(0)
+        );
+        assert_eq!(
             Amex.detect(&h("Date, Date Processed ,Description,Amount")),
+            Some(0),
             "trims names"
         );
-        assert!(!Amex.detect(&h("Date, Transaction Details, Funds Out, Funds In ")));
-        assert!(!Amex.detect(&h("Date,Description,Amount")));
+        assert!(
+            Amex.detect(&h("Date, Transaction Details, Funds Out, Funds In "))
+                .is_none()
+        );
+        assert!(Amex.detect(&h("Date,Description,Amount")).is_none());
     }
 
     #[test]

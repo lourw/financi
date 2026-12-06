@@ -340,9 +340,7 @@ impl ImportPanel {
         Self {
             db,
             csv_root,
-            institution: parser
-                .map(|p| flow::institution_label(p.as_ref()).into())
-                .unwrap_or_default(),
+            institution: parser.map(|p| p.display_name().into()).unwrap_or_default(),
             file: Arc::new(file),
             accounts,
             names,

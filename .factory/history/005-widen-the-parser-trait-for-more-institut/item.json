@@ -1,0 +1,146 @@
+{
+  "version": 1,
+  "id": 5,
+  "slug": "widen-the-parser-trait-for-more-institut",
+  "title": "Widen the parser trait for more institutions (v1.5)",
+  "kind": "refactor",
+  "scope": "parsers",
+  "priority": 4,
+  "status": "merged",
+  "park_reason": "",
+  "base": "7a2f6207a8599d45a72bacba5e13ffda1d3137be",
+  "created": 1795849574.9757109,
+  "updated": 1796540440.0898051,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Pass RawFile to StatementParser::detect and allow preamble skipping",
+      "covers": "AC1,AC3",
+      "deps": "",
+      "status": "verified",
+      "sha": "d8d9ee1b29e3379d7746aef657d1b584b262fef5",
+      "note": "detect(\u0026RawFile) -\u003e Option\u003cusize\u003e + RawFile::rows()/header_only(); preamble fixture detected at row 2 by test parser; fixture hashes unchanged; gate PASS.",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Move institution display names into parsers, drop the match in flow::format_label",
+      "covers": "AC2,AC3",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "23476b69cb332a1a7244863f44961e19d185c05b",
+      "note": "Parsers supply display_name (\"American Express\"/\"Simplii Financial\"); flow::institution_label match deleted; gate PASS (format, lint, test) after clearing stale /tmp test dirs that caused quota failures.",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 5,
+    "cost_usd": 0,
+    "secs": 2743.36043801,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1795849574.9779575,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1795849574.9872653,
+      "kind": "doc",
+      "msg": "imported plan (2 tasks)"
+    },
+    {
+      "ts": 1795851150.379369,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1795851150.399934,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1795851150.4820113,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1796537696.104016,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1796538992.8751314,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796538998.261981,
+      "task": 1,
+      "kind": "commit",
+      "msg": "d8d9ee1b 12 files changed, 196 insertions(+), 36 deletions(-)"
+    },
+    {
+      "ts": 1796539248.7626579,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796539253.483192,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796539253.5067272,
+      "task": 2,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/imports.rs:190-205` → `crates/financi/src/ui/imports.rs:245-260`"
+    },
+    {
+      "ts": 1796540167.3239598,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796540172.9868593,
+      "task": 2,
+      "kind": "commit",
+      "msg": "23476b69 6 files changed, 38 insertions(+), 16 deletions(-)"
+    },
+    {
+      "ts": 1796540353.24917,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796540355.8129458,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796540355.815631,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796540437.186772,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1796540440.0910838,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

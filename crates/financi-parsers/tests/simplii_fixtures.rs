@@ -15,7 +15,7 @@ fn basic_export_parses_completely() {
     let file = read_raw_file(&fixture("basic.csv")).unwrap();
     assert!(file.trailing_newline, "Simplii exports end with a newline");
 
-    let parser = financi_parsers::detect(&file.header).expect("detected");
+    let parser = financi_parsers::detect(&file).expect("detected");
     assert_eq!(parser.id(), "simplii");
     assert_eq!(parser.institution(), "simplii");
 
@@ -46,7 +46,7 @@ fn visa_export_parses_with_the_same_format() {
 
     // Task 4.1: the Visa statement is assumed to use the chequing format,
     // so one parser detects it and lists both account kinds.
-    let parser = financi_parsers::detect(&file.header).expect("detected");
+    let parser = financi_parsers::detect(&file).expect("detected");
     assert_eq!(parser.id(), "simplii");
     assert_eq!(
         parser.account_kinds(),
@@ -129,7 +129,7 @@ fn old_parser_id_still_resolves() {
 #[test]
 fn row_with_both_amounts_is_rejected() {
     let file = read_raw_file(&fixture("both_amounts.csv")).unwrap();
-    let parser = financi_parsers::detect(&file.header).unwrap();
+    let parser = financi_parsers::detect(&file).unwrap();
     assert!(parser.map(&file.records[0]).is_err());
 }
 
@@ -139,7 +139,7 @@ fn windows1252_fixture_decodes_accented_description() {
     assert_eq!(file.encoding, financi_core::Encoding::Windows1252);
     assert_eq!(file.line_ending, financi_core::LineEnding::CrLf);
 
-    let parser = financi_parsers::detect(&file.header).expect("detected");
+    let parser = financi_parsers::detect(&file).expect("detected");
     let txns: Vec<_> = file
         .records
         .iter()
@@ -163,5 +163,5 @@ fn each_format_is_detected_as_its_own_parser() {
     let amex =
         read_raw_file(b"Date,Date Processed,Description,Amount\n05 Nov 2026,05 Nov 2026,X,1.00")
             .unwrap();
-    assert_eq!(financi_parsers::detect(&amex.header).unwrap().id(), "amex");
+    assert_eq!(financi_parsers::detect(&amex).unwrap().id(), "amex");
 }

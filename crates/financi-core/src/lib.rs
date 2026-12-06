@@ -213,12 +213,20 @@ pub trait StatementParser {
     /// The institution an account must belong to for this format, matching
     /// `institutions.key`, e.g. `"amex"`, `"simplii"`.
     fn institution(&self) -> &'static str;
+    /// The institution's display name, e.g. `"American Express"` — what the
+    /// import preview and the account picker show (3.61), the same name the
+    /// `institutions` table seeds.
+    fn display_name(&self) -> &'static str;
     /// The account types this export format comes from. Simplii chequing and
     /// Simplii Visa export the same format, so one parser lists both kinds
     /// and the account chosen at import decides which.
     fn account_kinds(&self) -> &'static [AccountKind];
-    /// True if this header row looks like ours (auto-detect).
-    fn detect(&self, header: &[String]) -> bool;
+    /// True if this file is our export (auto-detect), returning the index of
+    /// our header row in the file's row sequence (see [`RawFile::rows`]):
+    /// row 0 is the first row of the file. Formats whose header is the first
+    /// row answer `Some(0)`; a format with preamble lines finds its header
+    /// further down. `None` when no row looks like our header.
+    fn detect(&self, file: &RawFile) -> Option<usize>;
     /// Map one record into the shared model (sign flip, date parsing, ...).
     fn map(&self, record: &RawRecord) -> Result<RawTransaction, ParseError>;
     /// This institution's own dedup hash over its identity columns,

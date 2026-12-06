@@ -84,6 +84,33 @@ pub fn read_raw_file(bytes: &[u8]) -> Result<RawFile, ReadError> {
     })
 }
 
+impl RawFile {
+    /// A [`RawFile`] holding only a header row, for callers that sniffed a
+    /// first line but have no parsed file (a failed read's error path). The
+    /// byte-level fields are synthetic; only the decoded header matters to
+    /// `detect`.
+    pub fn header_only(header: Vec<String>) -> Self {
+        RawFile {
+            header_raw: header.join(",").into_bytes(),
+            header,
+            encoding: Encoding::Utf8,
+            has_bom: false,
+            line_ending: LineEnding::Lf,
+            trailing_newline: true,
+            records: vec![],
+        }
+    }
+
+    /// Every row's fields in file order: row 0 is [`RawFile::header`] and
+    /// row `i` is `records[i - 1]` (read_raw_file keeps every row). A
+    /// parser's `detect` returns an index into this sequence, so formats
+    /// with preamble lines can pick their header row.
+    pub fn rows(&self) -> impl Iterator<Item = &[String]> + '_ {
+        std::iter::once(self.header.as_slice())
+            .chain(self.records.iter().map(|r| r.fields.as_slice()))
+    }
+}
+
 /// Files that can never be a CSV export fail fast: oversized or binary
 /// (a NUL byte never appears in text a bank exports). Split out with an
 /// explicit `max` so the guard is testable without a 50 MB allocation.

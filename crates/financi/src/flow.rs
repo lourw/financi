@@ -54,7 +54,7 @@ pub fn load_file(path: &Path) -> Result<LoadedFile, LoadError> {
         // (3.67): the useful message is "unknown format", not the quote.
         Err(source @ ReadError::UnclosedQuote { .. }) => {
             let header = financi_core::sniff_header(&bytes);
-            if financi_parsers::detect(&header).is_none() {
+            if financi_parsers::detect(&RawFile::header_only(header.clone())).is_none() {
                 return Err(LoadError::UnknownFormat {
                     name,
                     header: truncate_header(&header.join(",")),
@@ -64,7 +64,7 @@ pub fn load_file(path: &Path) -> Result<LoadedFile, LoadError> {
         }
         Err(source) => return Err(LoadError::Read { name, source }),
     };
-    let parser = financi_parsers::detect(&raw.header).ok_or_else(|| LoadError::UnknownFormat {
+    let parser = financi_parsers::detect(&raw).ok_or_else(|| LoadError::UnknownFormat {
         name: name.clone(),
         header: truncate_header(&raw.header.join(",")),
     })?;
@@ -100,17 +100,6 @@ fn truncate_header(header: &str) -> String {
 /// `None` for an unknown id: callers show an error, they never panic (3.90).
 pub fn parser(id: &str) -> Option<Parser> {
     financi_parsers::by_id(id)
-}
-
-/// The display name of a parser's institution, e.g. "American Express" —
-/// keyed by `StatementParser::institution()`, never the parser id, and the
-/// same name `Account::display_name` and the account picker show (3.61).
-pub fn institution_label(parser: &dyn StatementParser) -> &'static str {
-    match parser.institution() {
-        "amex" => "American Express",
-        "simplii" => "Simplii Financial",
-        other => other,
-    }
 }
 
 /// Accounts this file may be imported into: same institution, and an
@@ -299,11 +288,11 @@ mod tests {
         let simplii = load_file(&demo("simplii-chequing.csv")).unwrap();
         assert_eq!(simplii.parser_id, "simplii");
         assert_eq!(
-            institution_label(parser(amex.parser_id).unwrap().as_ref()),
+            parser(amex.parser_id).unwrap().display_name(),
             "American Express"
         );
         assert_eq!(
-            institution_label(parser(simplii.parser_id).unwrap().as_ref()),
+            parser(simplii.parser_id).unwrap().display_name(),
             "Simplii Financial"
         );
     }
