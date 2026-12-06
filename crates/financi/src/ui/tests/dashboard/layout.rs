@@ -700,21 +700,25 @@ fn the_page_does_not_scroll_and_the_panels_stay_put(cx: &mut TestAppContext) {
         chart_top,
         "a panel rode the wheel — the page must not scroll (3.100)"
     );
+    // 026: with the forecast row the summary no longer fits its panel
+    // at 720 px, so the wheel over it scrolls the summary's *own* list
+    // — what must not move is the page, asserted above.
     let off = cx.update(|cx| dash(cx, &shell).read(cx).summary_rows_scroll.offset().y);
-    assert_eq!(
+    assert_ne!(
         off,
         px(0.),
-        "the summary fits its panel, so its own scroller stays at the top"
+        "the wheel over the summary was absorbed by neither the panel's \
+         own scroller nor the page"
     );
 }
 
-/// 3.100: the default arrangement is the 2×2 — chart | monthly bars
-/// above summary | transactions — with 12 px gutters between
-/// neighbours (measured between the painted panel boxes, at both
-/// window sizes) and every panel at or above its minimum, inside
-/// 1200 × 720 and 1600 × 1000.
+/// 3.100, 026: the default arrangement is the 2×2 — chart | monthly
+/// bars above summary | transactions — with the Forecast panel full
+/// width below, and 12 px gutters between neighbours (measured between
+/// the painted panel boxes, at both window sizes) and every panel at or
+/// above its minimum, inside 1200 × 720 and 1600 × 1000.
 #[gpui::test]
-fn the_default_layout_is_a_two_by_two_with_gutters(cx: &mut TestAppContext) {
+fn the_default_layout_is_five_panels_with_gutters(cx: &mut TestAppContext) {
     for (w, h) in [(1200., 720.), (1600., 1000.)] {
         let (handle, _shell) = open_dashboard_for_geometry(cx, w, h);
         settle(cx, handle);
@@ -722,6 +726,7 @@ fn the_default_layout_is_a_two_by_two_with_gutters(cx: &mut TestAppContext) {
         let stacked = bounds(cx, handle, "panel:stacked");
         let summary = bounds(cx, handle, "panel:summary");
         let table = bounds(cx, handle, "panel:table");
+        let forecast = bounds(cx, handle, "panel:forecast");
         let top = |b: gpui::Bounds<Pixels>| f32::from(b.origin.y);
         assert!(
             (top(chart) - top(stacked)).abs() <= 1.,
@@ -746,6 +751,20 @@ fn the_default_layout_is_a_two_by_two_with_gutters(cx: &mut TestAppContext) {
         assert!(
             top(summary) > top(chart),
             "at {w}×{h}: the bottom row is not below the top row"
+        );
+        // 026: the Forecast row sits full width below both.
+        assert!(
+            top(forecast) > top(summary),
+            "at {w}×{h}: the forecast row is not below the summary row"
+        );
+        assert!(
+            (f32::from(forecast.origin.x) - f32::from(chart.origin.x)).abs() <= 1.
+                && (f32::from(forecast.size.width)
+                    - (f32::from(stacked.origin.x) + f32::from(stacked.size.width)
+                        - f32::from(chart.origin.x)))
+                .abs()
+                    <= 1.,
+            "at {w}×{h}: the forecast row is not full width\nforecast: {forecast:?}\nchart: {chart:?}"
         );
         // The frames tile the dock (the divider straddles the seam), so
         // the gutter is measured between the painted boxes: the chart's
@@ -780,6 +799,7 @@ fn the_default_layout_is_a_two_by_two_with_gutters(cx: &mut TestAppContext) {
             ("stacked", stacked, 240., 160.),
             ("summary", summary, 240., 160.),
             ("table", table, 320., 200.),
+            ("forecast", forecast, 240., 160.),
         ] {
             let (pw, ph) = (f32::from(b.size.width), f32::from(b.size.height));
             assert!(
@@ -788,8 +808,8 @@ fn the_default_layout_is_a_two_by_two_with_gutters(cx: &mut TestAppContext) {
                  {min_w}×{min_h} minimum"
             );
         }
-        let bottom = top(table) + f32::from(table.size.height);
-        let right = f32::from(table.origin.x) + f32::from(table.size.width);
+        let bottom = top(forecast) + f32::from(forecast.size.height);
+        let right = f32::from(forecast.origin.x) + f32::from(forecast.size.width);
         assert!(
             (bottom - (h - 10.)).abs() <= 2.,
             "at {w}×{h}: the dock's bottom edge is at {bottom:.1}, not \

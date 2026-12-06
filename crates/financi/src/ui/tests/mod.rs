@@ -494,6 +494,7 @@ const PAGE_NAMESPACES: &[&str] = &[
     "dashboard",
     "filters",
     "flags",
+    "forecast",
     "history",
     "imports",
     "label",

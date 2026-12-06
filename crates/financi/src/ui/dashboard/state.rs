@@ -137,6 +137,11 @@ pub(crate) struct DashboardState {
     /// popover's list, loaded on the launch trip and refreshed while
     /// "Show tag totals" is on. See [`DashboardData::tags`].
     pub(in crate::ui) tag_totals: Vec<TagTotal>,
+    /// 026 T2: the next three months projected by
+    /// [`financi_db::forecast::forecast`] at the pinned
+    /// [`today`](Self::today) — the Forecast panel's data, carried by
+    /// every load (the projection ignores the filters).
+    pub(in crate::ui) forecast: Vec<financi_db::ForecastMonth>,
     /// 025 AC2: the open row editor — `(row id, which editor, its
     /// input)`, `None` while none is open. Owned by the page; the render
     /// mounts it as a bordered form over the dock, and the input's Enter
@@ -585,6 +590,7 @@ impl DashboardState {
             },
             prior_summary: None,
             tag_totals: Vec::new(),
+            forecast: Vec::new(),
             row_editor: None,
             _row_editor_sub: None,
             summary_views: Rc::new(Vec::new()),

@@ -75,12 +75,12 @@ fn release(cx: &mut TestAppContext, handle: AnyWindowHandle, at: Point<Pixels>) 
     window.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
 }
 
-/// The default layout: four frames, each titled, and no tab strip —
+/// The default layout: five frames, each titled, and no tab strip —
 /// tabs appear only once two panels share a group.
 #[gpui::test]
-fn the_default_dock_shows_four_panels_without_tabs(cx: &mut TestAppContext) {
+fn the_default_dock_shows_five_panels_without_tabs(cx: &mut TestAppContext) {
     let handle = open(cx, 1200., 720.);
-    for name in ["chart", "stacked", "summary", "table"] {
+    for name in ["chart", "forecast", "stacked", "summary", "table"] {
         assert!(
             paints(cx, handle, format!("panel:{name}")),
             "the default dock shows the {name} panel"
@@ -499,12 +499,12 @@ fn resizing_a_row_changes_only_its_height(cx: &mut TestAppContext) {
 fn dashboard_rows_scroll_when_taller_than_viewport(cx: &mut TestAppContext) {
     let (handle, shell) = open_dashboard_for_geometry(cx, 1200., 720.);
     settle(cx, handle);
-    // The default: two rows of equal height, tiling the viewport.
+    // The default: three rows of equal height, tiling the viewport.
     let chart = bounds(cx, handle, "panel:chart");
     let table = bounds(cx, handle, "panel:table");
     assert!(
         (f32::from(chart.size.height) - f32::from(table.size.height)).abs() < 2.,
-        "the two default rows are each half the body\nchart: {chart:?}\ntable: {table:?}"
+        "the default rows are equal height\nchart: {chart:?}\ntable: {table:?}"
     );
     assert!(
         !paints(cx, handle, "dashboard:vscrollbar"),
@@ -532,7 +532,7 @@ fn dashboard_rows_scroll_when_taller_than_viewport(cx: &mut TestAppContext) {
     );
     let table_after = bounds(cx, handle, "panel:table");
     assert!(
-        f32::from(table_after.origin.y) + f32::from(table_after.size.height) > 740.,
+        f32::from(table_after.origin.y) + f32::from(table_after.size.height) > 721.,
         "the page grew past the window instead of squeezing the row\n{table_after:?}"
     );
     assert_eq!(
@@ -666,11 +666,11 @@ fn drag_panel_to_new_row(cx: &mut TestAppContext) {
     );
 
     let title = bounds(cx, handle, "dashboard:title:chart");
-    let table = bounds(cx, handle, "panel:table");
+    let forecast = bounds(cx, handle, "panel:forecast");
     // The zone pins to the bottom of the dock; aim inside it.
     let to = point(
-        px(f32::from(table.origin.x) + f32::from(table.size.width) / 2.),
-        px(f32::from(table.origin.y) + f32::from(table.size.height) - 28.),
+        px(f32::from(forecast.origin.x) + f32::from(forecast.size.width) / 2.),
+        px(f32::from(forecast.origin.y) + f32::from(forecast.size.height) - 28.),
     );
     drag_hold(
         cx,
@@ -709,7 +709,7 @@ fn drag_panel_to_new_row(cx: &mut TestAppContext) {
         "the new row holds the Chart panel on its own"
     );
     let heights = cx.update(|cx| dash(cx, &shell).read(cx).dock_row_heights.clone());
-    assert_eq!(heights.len(), 3, "the new row joined the saved row heights");
+    assert_eq!(heights.len(), 4, "the new row joined the saved row heights");
 }
 
 /// 020 AC3: a row whose last panel leaves disappears — emptied by
@@ -775,8 +775,9 @@ fn row_disappears_when_emptied(cx: &mut TestAppContext) {
     let heights = cx.update(|cx| dash(cx, &shell).read(cx).dock_row_heights.clone());
     assert_eq!(
         heights.len(),
-        1,
-        "the emptied row is gone from the row stack and its saved height with it"
+        2,
+        "the emptied row is gone from the row stack and its saved height \
+         with it (the merged row and the forecast row are left)"
     );
     let merged = bounds(cx, handle, "panel:chart+summary");
     let table = bounds(cx, handle, "panel:table");
@@ -876,5 +877,5 @@ fn fourth_panel_refused(cx: &mut TestAppContext) {
         "the filled row is unchanged"
     );
     let heights = cx.update(|cx| dash(cx, &shell).read(cx).dock_row_heights.clone());
-    assert_eq!(heights.len(), 2, "no row was added by the refused drop");
+    assert_eq!(heights.len(), 3, "no row was added by the refused drop");
 }

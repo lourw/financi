@@ -1,0 +1,193 @@
+{
+  "version": 1,
+  "id": 26,
+  "slug": "forecast-the-next-three-months-of-income",
+  "title": "Forecast the next three months of income and spending",
+  "kind": "feat",
+  "scope": "forecast",
+  "priority": 4,
+  "status": "merged",
+  "park_reason": "",
+  "base": "21e73dc89c84715c1f1aaacd4b0aaf75eb05a6cb",
+  "created": 1795850775.962082,
+  "updated": 1796554248.8009202,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "forecast query",
+      "covers": "AC1,AC3",
+      "deps": "",
+      "status": "verified",
+      "sha": "ca42f3f4efa4d66ce2ac618a0449661cad5ad598",
+      "note": "forecast(conn, 1..=3, today) + ForecastMonth with projected bills/income and per-category 6-month-median variable spend; 7 pinned-today tests; gate PASS (format, lint, test).",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Forecast dashboard panel",
+      "covers": "AC2,AC4",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "59dccb1ca3c77b522a3f062825622cfd8df8b767",
+      "note": "Applied rustfmt's 4 pending hunks (dock.rs, panels/forecast.rs, tests/dashboard/layout.rs); full gate PASS and both forecast panel tests pass.",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 11,
+    "cost_usd": 0,
+    "secs": 13806.999159207,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1795850775.9636462,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1795850775.9695306,
+      "kind": "doc",
+      "msg": "imported plan (2 tasks)"
+    },
+    {
+      "ts": 1795851150.4173503,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1795851150.4358542,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1795851150.4914794,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1796540440.5085278,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1796540440.5289145,
+      "task": 1,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi-db/src/views.rs:395-520` → `crates/financi-db/src/views.rs:531-656`"
+    },
+    {
+      "ts": 1796541713.0833504,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796541721.9531178,
+      "task": 1,
+      "kind": "commit",
+      "msg": "ca42f3f4 4 files changed, 396 insertions(+), 1 deletion(-)"
+    },
+    {
+      "ts": 1796542068.4994752,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796542070.241974,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796542755.3653586,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796547487.0933914,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796550469.4900231,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796552667.3994293,
+      "task": 2,
+      "kind": "task",
+      "msg": "blocked: still failing after 2 fix rounds: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796552940.2138765,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796552943.5317807,
+      "task": 2,
+      "kind": "task",
+      "msg": "todo: rescoped: implementation complete in worktree; remaining = fmt + gate (gate at rescope: format FAIL one hunk, lint+tests PASS)"
+    },
+    {
+      "ts": 1796552960.9500058,
+      "kind": "item",
+      "msg": "rescoped: T2's work is complete in the worktree (gate: only one fmt hunk failing, lint+tests PASS), so its packet was rewritten to a bounded finish-and-verify task and reset to todo."
+    },
+    {
+      "ts": 1796553716.6722672,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796553774.948975,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796553783.4551182,
+      "task": 2,
+      "kind": "commit",
+      "msg": "59dccb1c 16 files changed, 651 insertions(+), 99 deletions(-)"
+    },
+    {
+      "ts": 1796554134.367922,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796554141.5729074,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796554141.575458,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796554239.0937078,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1796554248.8020856,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

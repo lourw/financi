@@ -366,9 +366,10 @@ transaction count, then — right-aligned, after the count — the layout
 **Reset** icon button (Lucide `layout-dashboard`, tooltip "Reset layout",
 3.101).
 It must fit 1200 × 720 with Custom open. Below sits the **dock**
-(3.100, 020): a scrolling stack of **rows** — by default two rows, top
-row Chart | Monthly bars, bottom row Summary | Transactions, all halves
-50 % — with the filter row pinned outside it. The rows scroll as a page
+(3.100, 020): a scrolling stack of **rows** — by default three rows,
+top row Chart | Monthly bars, middle row Summary | Transactions (all
+halves 50 %), bottom row the full-width Forecast (026) — with the
+filter row pinned outside it. The rows scroll as a page
 (3.102): the scroll content is as tall as the rows (their saved heights,
 or the viewport halves before a row divider has been dragged), so
 growing a row pushes the rows down and shows the always-on scrollbar
@@ -393,16 +394,16 @@ gutter and a `border`-colored line on hover or drag. Minimum panel size
 panel also scrolls inside its own frame when its content overflows
 (3.100). The arrangement is **saved**: 500 ms after the last move or
 resize it is written to the `dashboard.layout` settings key as
-`{version: 2, rows: [{height, panels, sizes}]}` — one entry per row:
+`{version: 3, rows: [{height, panels, sizes}]}` — one entry per row:
 its measured height (`null` while the rows flex), its groups left to
 right (a lone panel is its name, a tab group a `{tabs, active}`
 object), and its split slot widths — and restored at launch (020). A
-stored version-1 layout (the old 2×2 tree) **converts** into rows, its
-arrangement kept and its row heights flexed, instead of resetting; a
-layout that is corrupt, of a newer version, or missing a panel falls
-back to the default two rows. The Reset button (and *View ▸ Reset
-dashboard layout*) puts the default two rows back, heights flexed, and
-saves that (3.101). Top-left, the chart `Panel`
+stored layout that is corrupt, of a newer version, or missing a panel
+name falls back to the default three rows — since 026 grew the panel
+set to five, that is what every pre-026 save (the version-1 2×2 tree
+and version-2 four-panel rows) does, no conversion. The Reset button
+(and *View ▸ Reset dashboard layout*) puts the default rows back,
+heights flexed, and saves that (3.101). Top-left, the chart `Panel`
 (*Spending by category*: donut `PieChart` — 3.99, which replaced the
 `BarChart`, its share labels over bars and thinned band labels; the range
 total sits in the hole, `text_lg` semibold amount over `text_xs` muted
@@ -444,9 +445,23 @@ The comparison reuses the dashboard's one load — one extra summary query
 only while the option is on. Bottom-right, the transactions
 `DataTable`, where every column sorts (text A→Z first, Date
 and Amount newest/biggest first; the sort survives filter changes).
+Bottom, full width, the *Forecast* `Panel` (026): the next three
+months projected by `financi_db::forecast` — scheduled bills and
+income stepped from the recurring series, variable spend the trailing
+six-month median. One column per month: a stacked bar of the month's
+bills (`blue`) over its variable spend (`cyan`), a `success` income
+marker (a thick rounded line wider than the bar, floating above the
+stack by the income surplus), and under the `text_xs` month label the
+projected net (`flow::money`, `danger` when negative). A `text_xs`
+legend of `Bills` / `Variable` / `Income` swatches sits under the
+columns, and below it a *Bills in the next 30 days* list (`text_xs`:
+date, merchant, right-aligned amount; "None." muted when empty). With
+no recurring series the panel shows its *States* empty line, "No
+recurring income or bills yet." The projection ignores the filters;
+it rides the dashboard's one load.
 The filter chip row and Clear all sit directly under the filter row
-(3.46); every filter applies to all four panels, and filter
-changes apply at once (3.56).
+(3.46); every filter applies to the four filter-driven panels, and
+filter changes apply at once (3.56).
 
 **To categorize.** `PageHeader` ("N transactions · M merchants") and one
 bordered `Panel` filling the rest of the page, holding the Uncategorized

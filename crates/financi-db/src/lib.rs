@@ -28,6 +28,9 @@ pub use flags::{
     FlagRow, detect_all_flags, detect_flags, list_flags, open_flag_count, set_flag_status,
 };
 
+pub mod forecast;
+pub use forecast::{ForecastMonth, forecast};
+
 pub mod import;
 
 pub mod master_csv;
@@ -157,6 +160,8 @@ pub enum DbError {
     UnknownFlag(i64),
     #[error("no recurring series with id {0}")]
     UnknownSeries(i64),
+    #[error("the forecast needs 1 to 3 months, got {0}")]
+    BadForecastMonths(u32),
     #[error(
         "import {expected} is not the newest import for this account ({newest} is); \
          refresh the history and undo that one first"

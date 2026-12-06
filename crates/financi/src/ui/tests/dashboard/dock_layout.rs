@@ -74,9 +74,9 @@ fn reopen(cx: &mut TestAppContext, shell: &Entity<Shell>) -> (AnyWindowHandle, E
     })
 }
 
-/// The four default frames side by side, each in its own group.
+/// The five default frames side by side, each in its own group.
 fn assert_default_frames(cx: &mut TestAppContext, handle: AnyWindowHandle) {
-    for name in ["chart", "stacked", "summary", "table"] {
+    for name in ["chart", "forecast", "stacked", "summary", "table"] {
         assert!(
             paints(cx, handle, format!("panel:{name}")),
             "the default dock shows the {name} panel"
@@ -298,9 +298,10 @@ fn row_heights(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Vec<Pixels> {
     cx.update(|cx| dash(cx, shell).read(cx).dock_row_heights.clone())
 }
 
-/// 020 AC4: a third row made by dropping into the new-row zone, plus a
-/// dragged row height, come back from the same database: the second
-/// window shows three rows in the same order, at the saved heights.
+/// 020 AC4, 026: a third row made by dropping into the new-row zone,
+/// plus a dragged row height, come back from the same database: the
+/// second window shows four rows in the same order, at the saved
+/// heights.
 #[gpui::test]
 fn rows_survive_restart(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, seed_chart_rows);
@@ -313,9 +314,9 @@ fn rows_survive_restart(cx: &mut TestAppContext) {
     });
 
     // New row: drag Summary's title on to the zone pinned to the dock's
-    // bottom — three rows: chart|stacked, table, summary.
+    // bottom — four rows: chart|stacked, table, forecast, summary.
     let summary_title = bounds(cx, handle, "dashboard:title:summary");
-    let table = bounds(cx, handle, "panel:table");
+    let forecast = bounds(cx, handle, "panel:forecast");
     drag(
         cx,
         handle,
@@ -324,16 +325,16 @@ fn rows_survive_restart(cx: &mut TestAppContext) {
             px(f32::from(summary_title.origin.y) + 8.),
         ),
         point(
-            px(f32::from(table.origin.x) + f32::from(table.size.width) / 2.),
-            px(f32::from(table.origin.y) + f32::from(table.size.height) - 28.),
+            px(f32::from(forecast.origin.x) + f32::from(forecast.size.width) / 2.),
+            px(f32::from(forecast.origin.y) + f32::from(forecast.size.height) - 28.),
         ),
         12,
     );
     settle(cx, handle);
     assert_eq!(
         row_heights(cx, &shell).len(),
-        3,
-        "the drop made a third row"
+        4,
+        "the drop made a fourth row"
     );
 
     // Resize: grow the top row's divider by 100 px.
@@ -351,7 +352,7 @@ fn rows_survive_restart(cx: &mut TestAppContext) {
     );
     settle(cx, handle);
     let heights = row_heights(cx, &shell);
-    assert_eq!(heights.len(), 3);
+    assert_eq!(heights.len(), 4);
     assert!(
         f32::from(heights[0]) > f32::from(heights[1]) + 50.,
         "the dragged row is the tall one: {heights:?}"
@@ -371,7 +372,7 @@ fn rows_survive_restart(cx: &mut TestAppContext) {
     });
     settle(cx, handle2);
 
-    // Three rows, same order, saved heights.
+    // Four rows, same order, saved heights.
     let chart2 = bounds(cx, handle2, "panel:chart");
     let table2 = bounds(cx, handle2, "panel:table");
     let summary2 = bounds(cx, handle2, "panel:summary");
@@ -392,17 +393,18 @@ fn rows_survive_restart(cx: &mut TestAppContext) {
     }
     assert_eq!(
         row_heights(cx, &shell2).len(),
-        3,
+        4,
         "the restored rows drive the scroller"
     );
 }
 
-/// 020 AC4: a stored *version-1* layout — the old 2×2 tree — converts
-/// into rows instead of resetting: its arrangement survives (here the
-/// two rows are swapped relative to the default, so a reset would move
-/// Summary back below Chart), and its row heights flex again.
+/// 020 AC4, updated by 026: a stored *version-1* layout — the old 2×2
+/// tree — no longer converts: the panel set grew to five, so the
+/// four-leaf tree names not the current panels and decodes to nothing.
+/// The dock falls back to the default rows instead of loading a set
+/// missing the Forecast panel.
 #[gpui::test]
-fn version_one_layout_converts_to_rows(cx: &mut TestAppContext) {
+fn version_one_layout_falls_back_to_the_default(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, seed_chart_rows);
     wait_until(cx, "table loaded", |cx| {
         dash(cx, &shell).read(cx).row_count == 4
@@ -457,34 +459,30 @@ fn version_one_layout_converts_to_rows(cx: &mut TestAppContext) {
     });
     settle(cx, handle2);
 
-    // Converted, not reset: Summary still sits above Chart, and the old
-    // fixed row heights flexed back to the viewport halves.
-    for name in ["chart", "stacked", "summary", "table"] {
-        assert!(
-            paints(cx, handle2, format!("panel:{name}")),
-            "the converted dock shows the {name} panel"
-        );
-    }
+    // Not converted: the four-panel v1 tree lacks the Forecast panel,
+    // so the read falls back to the default rows — all five panels,
+    // Summary below Chart again, heights flexed.
+    assert_default_frames(cx, handle2);
     let summary = bounds(cx, handle2, "panel:summary");
     let chart = bounds(cx, handle2, "panel:chart");
     assert!(
-        f32::from(summary.origin.y) < f32::from(chart.origin.y),
-        "the converted layout kept the stored rows, not the default ones\nsummary: {summary:?}\nchart:   {chart:?}"
+        f32::from(summary.origin.y) > f32::from(chart.origin.y),
+        "the fallback is the default rows, not the stored ones\nsummary: {summary:?}\nchart:   {chart:?}"
     );
     assert!(
         (f32::from(summary.size.height) - f32::from(chart.size.height)).abs() < 4.,
-        "the converted rows flex equally\nsummary: {summary:?}\nchart:   {chart:?}"
+        "the default rows flex equally\nsummary: {summary:?}\nchart:   {chart:?}"
     );
     assert!(
         decode_layout(&live_json(cx, &shell2)).is_some(),
-        "the converted dock is a live, current layout"
+        "the fallback dock is a live, current layout"
     );
 }
 
-/// 020 AC4: Reset puts the default two rows back — cleared row heights
-/// and the default panels — *and* stores exactly that.
+/// 020 AC4, 026: Reset puts the default three rows back — cleared row
+/// heights and the default panels — *and* stores exactly that.
 #[gpui::test]
-fn reset_restores_two_rows(cx: &mut TestAppContext) {
+fn reset_restores_three_rows(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, seed_chart_rows);
     wait_until(cx, "table loaded", |cx| {
         dash(cx, &shell).read(cx).row_count == 4
@@ -494,10 +492,10 @@ fn reset_restores_two_rows(cx: &mut TestAppContext) {
         dash(cx, &shell).read(cx).layout_ready
     });
 
-    // Edit first: a third row (Summary to the new-row zone) and a
+    // Edit first: a fourth row (Summary to the new-row zone) and a
     // dragged row height, saved — Reset has something to undo.
     let summary_title = bounds(cx, handle, "dashboard:title:summary");
-    let table = bounds(cx, handle, "panel:table");
+    let forecast = bounds(cx, handle, "panel:forecast");
     drag(
         cx,
         handle,
@@ -506,8 +504,8 @@ fn reset_restores_two_rows(cx: &mut TestAppContext) {
             px(f32::from(summary_title.origin.y) + 8.),
         ),
         point(
-            px(f32::from(table.origin.x) + f32::from(table.size.width) / 2.),
-            px(f32::from(table.origin.y) + f32::from(table.size.height) - 28.),
+            px(f32::from(forecast.origin.x) + f32::from(forecast.size.width) / 2.),
+            px(f32::from(forecast.origin.y) + f32::from(forecast.size.height) - 28.),
         ),
         12,
     );
@@ -526,7 +524,7 @@ fn reset_restores_two_rows(cx: &mut TestAppContext) {
     );
     settle(cx, handle);
     flush_save(cx, &shell);
-    assert_eq!(row_heights(cx, &shell).len(), 3);
+    assert_eq!(row_heights(cx, &shell).len(), 4);
 
     click(cx, handle, "filters:reset-layout");
     settle(cx, handle);
@@ -540,7 +538,7 @@ fn reset_restores_two_rows(cx: &mut TestAppContext) {
     assert!(
         (f32::from(stacked.origin.y) - f32::from(chart.origin.y)).abs() < 2.
             && f32::from(chart.origin.y) < f32::from(summary.origin.y),
-        "two rows, the default panels on top\nchart:   {chart:?}\nstacked: {stacked:?}\nsummary: {summary:?}"
+        "the default top rows are back\nchart:   {chart:?}\nstacked: {stacked:?}\nsummary: {summary:?}"
     );
 
     // What the reset stored is the default two rows, heights flexed.
@@ -549,11 +547,12 @@ fn reset_restores_two_rows(cx: &mut TestAppContext) {
     let value: serde_json::Value = serde_json::from_str(&stored).expect("the reset stores JSON");
     assert_eq!(value["version"], serde_json::json!(LAYOUT_VERSION));
     let rows = value["rows"].as_array().expect("rows");
-    assert_eq!(rows.len(), 2, "the default is two rows");
+    assert_eq!(rows.len(), 3, "the default is three rows");
     assert_eq!(rows[0]["panels"], serde_json::json!(["chart", "stacked"]));
     assert_eq!(rows[1]["panels"], serde_json::json!(["summary", "table"]));
+    assert_eq!(rows[2]["panels"], serde_json::json!(["forecast"]));
     assert!(
-        rows[0]["height"].is_null() && rows[1]["height"].is_null(),
+        rows.iter().all(|row| row["height"].is_null()),
         "the reset stores flexed rows: {value}"
     );
 
@@ -578,20 +577,21 @@ fn default_json() -> String {
         "rows": [
             { "height": 480.0, "panels": ["chart", "stacked"], "sizes": [600.0, 600.0] },
             { "height": 360.0, "panels": ["summary", "table"], "sizes": [600.0, 600.0] },
+            { "height": 240.0, "panels": ["forecast"], "sizes": null },
         ],
     }))
     .unwrap()
 }
 
 #[gpui::test]
-fn the_default_layout_decodes_with_all_four_panels(_cx: &mut TestAppContext) {
+fn the_default_layout_decodes_with_all_five_panels(_cx: &mut TestAppContext) {
     let json = default_json();
     let state = decode_layout(&json).expect("default layout decodes");
     assert_eq!(state.version, Some(LAYOUT_VERSION));
     let mut names: Vec<&str> = Vec::new();
     collect_leaf_names(&state.center, &mut names);
     names.sort_unstable();
-    assert_eq!(names, ["chart", "stacked", "summary", "table"]);
+    assert_eq!(names, ["chart", "forecast", "stacked", "summary", "table"]);
 }
 
 #[gpui::test]
@@ -607,11 +607,17 @@ fn garbage_and_wrong_versions_decode_to_nothing(_cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn layouts_that_are_not_the_four_panels_decode_to_nothing(_cx: &mut TestAppContext) {
+fn layouts_that_are_not_the_five_panels_decode_to_nothing(_cx: &mut TestAppContext) {
     // A panel name from a future or foreign layout.
     assert!(decode_layout(&default_json().replace("stacked", "budgets")).is_none());
     // A panel missing entirely (its slot now duplicates another).
     assert!(decode_layout(&default_json().replace("summary", "table")).is_none());
+    // 026: a version-2 layout — the four-panel row set, Forecast
+    // missing — is dropped, not converted; the dock falls back.
+    let mut value: serde_json::Value = serde_json::from_str(&default_json()).unwrap();
+    value["version"] = serde_json::json!(2);
+    value["rows"] = serde_json::json!([value["rows"][0], value["rows"][1]]);
+    assert!(decode_layout(&value.to_string()).is_none());
     // No rows at all.
     let empty = serde_json::json!({ "version": LAYOUT_VERSION, "rows": [] });
     assert!(decode_layout(&empty.to_string()).is_none());

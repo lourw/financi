@@ -51,13 +51,14 @@ use super::*;
 /// format (020). Bump it when the panel set or the row model changes
 /// shape: stored layouts carrying an unreadable version fall back to
 /// the default (3.101). Version 1 — the pre-020 2×2 tree — is decoded
-/// by conversion, not rejection.
-pub(in crate::ui) const LAYOUT_VERSION: usize = 2;
+/// by conversion, not rejection. Version 3 adds the Forecast panel
+/// (026): stored four-panel layouts fall back to the default.
+pub(in crate::ui) const LAYOUT_VERSION: usize = 3;
 
-/// The four panels a usable stored layout must name exactly once — the
+/// The five panels a usable stored layout must name exactly once — the
 /// [`Panel::panel_name`](gpui_kit::base::dock::Panel::panel_name)s of
 /// [`DashboardPanels`]. Must stay sorted.
-const PANEL_NAMES: [&str; 4] = ["chart", "stacked", "summary", "table"];
+const PANEL_NAMES: [&str; 5] = ["chart", "forecast", "stacked", "summary", "table"];
 
 /// The names gpui-base gives its container nodes in a dump; anything
 /// else in the tree is a panel leaf. (The crate's own constants are
@@ -296,7 +297,7 @@ pub(in crate::ui) fn collect_leaf_names<'a>(node: &'a PanelState, into: &mut Vec
     }
 }
 
-/// Register the four dashboard panels so `DockArea::load` can rebuild
+/// Register the five dashboard panels so `DockArea::load` can rebuild
 /// the tree from a dump. Each builder hands back the page's *own* panel
 /// entities — a restored dashboard shows the live state, not clones —
 /// so the closures capture the handles the dock was built with. The
@@ -309,6 +310,14 @@ pub(in crate::ui::dashboard) fn register_dock_panels(panels: &DashboardPanels, c
         "chart",
         move |_: PanelBuildContext, _: &mut Window, _: &mut App| {
             Arc::new(chart.clone()) as Arc<dyn PanelView>
+        },
+    );
+    let forecast = panels.forecast.clone();
+    register_panel(
+        cx,
+        "forecast",
+        move |_: PanelBuildContext, _: &mut Window, _: &mut App| {
+            Arc::new(forecast.clone()) as Arc<dyn PanelView>
         },
     );
     let stacked = panels.stacked.clone();

@@ -22,6 +22,7 @@ mod date_range;
 mod dock;
 mod dock_layout;
 mod drill_down;
+mod forecast;
 mod global_filters;
 mod layout;
 mod legend_selection;

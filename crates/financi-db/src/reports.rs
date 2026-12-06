@@ -28,7 +28,7 @@ fn month_start(month: &str) -> Result<NaiveDate> {
 }
 
 /// The first day of the month `delta` months away from `day`'s month.
-fn shift_months(day: &NaiveDate, delta: i32) -> NaiveDate {
+pub(crate) fn shift_months(day: &NaiveDate, delta: i32) -> NaiveDate {
     let ix = day.year() * 12 + day.month0() as i32 + delta;
     NaiveDate::from_ymd_opt(ix.div_euclid(12), ix.rem_euclid(12) as u32 + 1, 1)
         .expect("month index within chrono's supported years")

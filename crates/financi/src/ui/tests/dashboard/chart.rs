@@ -40,7 +40,9 @@ fn the_donut_shows_the_range_total_in_its_hole(cx: &mut TestAppContext) {
     wait_until(cx, "three chart rows", |cx| {
         dash(cx, &shell).read(cx).chart_rows.len() == 3
     });
-    resize_and_draw(cx, handle, 1200., 720.);
+    // 026: the default third (forecast) row squeezes the chart panel's
+    // plot under the donut floor at 720 px; 900 keeps the donut plan.
+    resize_and_draw(cx, handle, 1200., 900.);
     settle(cx, handle);
     let total = crate::flow::money(2000);
     assert!(
@@ -490,7 +492,8 @@ fn the_legend_is_just_a_key(cx: &mut TestAppContext) {
     wait_until(cx, "three chart rows", |cx| {
         dash(cx, &shell).read(cx).chart_rows.len() == 3
     });
-    resize_and_draw(cx, handle, 1200., 720.);
+    // 026: 900 px tall, so the forecast row leaves the donut plan on.
+    resize_and_draw(cx, handle, 1200., 900.);
     settle(cx, handle);
     let mut window = VisualTestContext::from_window(handle, cx);
     let rows: Vec<(String, i64, f64)> = cx.update(|cx| {
@@ -511,7 +514,7 @@ fn the_legend_is_just_a_key(cx: &mut TestAppContext) {
         .debug_bounds("panel:chart")
         .expect("the chart panel paints");
 
-    // 3.99: the content area is wider than tall at 1200 × 720, so the
+    // 3.99: the content area is wider than tall at 1200 × 900, so the
     // legend sits beside the donut, not under it.
     assert!(
         f32::from(legend.origin.x) >= f32::from(plot.origin.x + plot.size.width),
@@ -559,7 +562,8 @@ fn the_donut_and_legend_plan_off_the_measured_area(cx: &mut TestAppContext) {
     wait_until(cx, "three chart rows", |cx| {
         dash(cx, &shell).read(cx).chart_rows.len() == 3
     });
-    resize_and_draw(cx, handle, 1200., 720.);
+    // 026: 900 px tall, so the forecast row leaves the donut plan on.
+    resize_and_draw(cx, handle, 1200., 900.);
     settle(cx, handle);
 
     let (stored_w, stored_h) = cx.update(|cx| dash(cx, &shell).read(cx).chart_area());
@@ -577,7 +581,7 @@ fn the_donut_and_legend_plan_off_the_measured_area(cx: &mut TestAppContext) {
     );
     assert!(
         stored_w > stored_h,
-        "the 1200 × 720 area is wider than tall"
+        "the 1200 × 900 area is wider than tall"
     );
 
     let plot = window.debug_bounds("chart:plot").expect("the donut paints");
@@ -887,6 +891,8 @@ fn the_all_categories_chip_is_first_and_clears_the_drill(cx: &mut TestAppContext
     wait_until(cx, "table loaded", |cx| {
         dash(cx, &shell).read(cx).row_count == 4
     });
+    // 026: 900 px tall, so the forecast row leaves the donut plan on.
+    resize_and_draw(cx, handle, 1200., 900.);
     let food = cx.update(|cx| top_category_id(&shell, cx, "Food"));
     click_chart_legend(cx, handle, &shell, Some(food));
     wait_until(cx, "drilled into Food", |cx| {

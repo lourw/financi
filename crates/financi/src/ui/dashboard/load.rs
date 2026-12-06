@@ -108,6 +108,10 @@ impl DashboardFilter {
 /// 20-row threshold, as its docs require.)
 pub(in crate::ui) const TX_PAGE_SIZE: i64 = 200;
 
+/// 026 T2: how many calendar months the Forecast panel projects — the
+/// [`financi_db::forecast::forecast`] window its load asks for.
+pub(in crate::ui) const FORECAST_MONTHS: u32 = 3;
+
 /// The result of the dashboard's one load (3.56): everything the page
 /// renders from the database, and the [`ViewFilter`] the queries actually
 /// ran with — the shell stamps it as the record of the last applied
@@ -129,6 +133,11 @@ pub(crate) struct DashboardData {
     /// totals" is on) and it refreshes the popover's mirror; `None`
     /// keeps the mirror from the last trip that did.
     pub(in crate::ui) tags: Option<Vec<TagTotal>>,
+    /// 026 T2: the next three months projected by
+    /// [`financi_db::forecast::forecast`] at [`DashboardState::today`]
+    /// — the Forecast panel's data. The projection ignores the
+    /// filters, so every load carries it (the early return included).
+    pub(in crate::ui) forecast: Vec<financi_db::ForecastMonth>,
     pub(in crate::ui) view_filter: ViewFilter,
     pub(in crate::ui) settings: Option<(DateRange, bool)>,
 }
@@ -170,6 +179,11 @@ pub(crate) fn load_dashboard(
     } else {
         None
     };
+    // 026 T2: the Forecast panel's projection runs on every trip —
+    // it ignores the filters and the account list, so it also rides
+    // the nothing-checked early return below.
+    log.record("forecast");
+    let forecast = financi_db::forecast::forecast(c, FORECAST_MONTHS, DashboardState::today())?;
     let fetched;
     let accounts: &[Account] = match &accounts {
         Some(list) => list,
@@ -199,6 +213,7 @@ pub(crate) fn load_dashboard(
             // prior-year query on this trip.
             prior: None,
             tags: None,
+            forecast,
             view_filter,
             settings,
         });
@@ -263,6 +278,7 @@ pub(crate) fn load_dashboard(
         summary,
         prior,
         tags,
+        forecast,
         view_filter,
         settings,
     })
@@ -387,6 +403,9 @@ impl DashboardState {
         if let Some(tags) = data.tags.take() {
             self.tag_totals = tags;
         }
+        // 026 T2: the Forecast panel paints straight from the state;
+        // the projection rode this load whole.
+        self.forecast = std::mem::take(&mut data.forecast);
         self.apply_dashboard_rows(data, cx);
         self.stamp_applied(generation);
         self.changed(DashboardChanges::DATA, cx);

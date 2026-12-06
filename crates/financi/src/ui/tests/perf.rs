@@ -97,6 +97,7 @@ fn perf_apply_refresh_result(cx: &mut TestAppContext) {
                 summary: d.summary.clone(),
                 prior: d.prior_summary.clone(),
                 tags: None,
+                forecast: d.forecast.clone(),
                 view_filter: d.view_filter.clone(),
                 settings: None,
             }

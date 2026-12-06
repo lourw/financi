@@ -89,14 +89,15 @@ fn panel_title(name: &str, state: Option<&DashboardState>) -> SharedString {
         "stacked" => "Monthly spending by category".into(),
         "summary" => "Monthly summary".into(),
         "table" => "Transactions".into(),
+        "forecast" => "Forecast".into(),
         _ => "".into(),
     }
 }
 
-/// The four panels in the default 2×2: chart | monthly bars on top,
-/// summary | transactions below. The one place the default layout is
-/// built (3.101 persists whatever the user made of it and falls back
-/// here).
+/// The five panels in the default layout: chart | monthly bars on top,
+/// summary | transactions below, the forecast full-width at the bottom
+/// (026). The one place the default layout is built (3.101 persists
+/// whatever the user made of it and falls back here).
 pub(in crate::ui::dashboard) fn default_layout(panels: &DashboardPanels) -> DockLayout {
     DockLayout::v_split()
         .child(
@@ -111,6 +112,7 @@ pub(in crate::ui::dashboard) fn default_layout(panels: &DashboardPanels) -> Dock
                 .child(DockLayout::tabs().panel(panels.table.clone()), None),
             None,
         )
+        .child(DockLayout::tabs().panel(panels.forecast.clone()), None)
 }
 
 /// The area skin: the layout and nothing else, plus the divider line.
