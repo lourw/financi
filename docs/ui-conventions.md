@@ -347,9 +347,10 @@ describe`).
 **Dashboard.** No `PageHeader`; the first row is a `FilterRow`: Date range
 select, From/To pickers when Custom (shrinking first, to a floor), Accounts
 popover ("All accounts" / "N of M accounts"), Search, Options (Include
-transfers, Uncategorized only, Show hidden), then the transaction count,
-then — right-aligned, after the count — the layout **Reset** icon button
-(Lucide `layout-dashboard`, tooltip "Reset layout", 3.101).
+transfers, Uncategorized only, Show hidden, **vs last year**), then the
+transaction count, then — right-aligned, after the count — the layout
+**Reset** icon button (Lucide `layout-dashboard`, tooltip "Reset layout",
+3.101).
 It must fit 1200 × 720 with Custom open. Below sits the **dock**
 (3.100, 020): a scrolling stack of **rows** — by default two rows, top
 row Chart | Monthly bars, bottom row Summary | Transactions, all halves
@@ -418,7 +419,15 @@ month at a 12 px bar floor, "No spending in this range" when empty).
 Bottom-left, the *Monthly summary* `Panel` (3.45: the summary's name
 column and Total are pinned while only month columns scroll sideways on
 one shared handle, landing on the latest month; 3.100: its rows scroll
-vertically inside the frame). Bottom-right, the transactions
+vertically inside the frame). The **vs last year** option (024 T4) adds a
+pinned **Δ column** right of `Total` — 110 px, same as the Reports
+grid's — showing each row's Total minus the same row's total over the
+same filters shifted twelve months back: `flow::money` amount with a
+muted `text_xs` `{:+.0}%` after it (no percent when last year's total was
+zero; a row absent then carries its full total), more spend than last
+year in `danger` on the spend rows, default colour on `Income` and `Net`.
+The comparison reuses the dashboard's one load — one extra summary query
+only while the option is on. Bottom-right, the transactions
 `DataTable`, where every column sorts (text A→Z first, Date
 and Amount newest/biggest first; the sort survives filter changes).
 The filter chip row and Clear all sit directly under the filter row
@@ -593,6 +602,28 @@ list (the Rules page's split, ~55/45, divided by a border); clicking the row
 again closes it. The header summary is "<N> subscriptions · <cost> a year"
 (the sum of the series' yearly costs); the sidebar has a plain item, no
 pill. The empty state reads "No subscriptions yet."
+
+**Reports.** (v1.4) Sidebar item under a new *Insights* section (between
+*Organize* and *Data*), no pill. `TabBar`: *Monthly review* | *Year in
+review*. *Monthly review* — a month picker (chevron buttons around a
+`Sep 2026` label, defaulting to the last full month) over four `Panel`
+cards: Totals (Spend, Income, Net, Spend vs 6-mo avg — `flow::money`
+stats), Biggest changes (name, month spend, Δ, muted percent), New
+merchants, Largest expenses (date, merchant, muted amount). *Year in
+review* — a year picker (chevrons around `2026`, defaulting to this
+year) with **Export** (download icon) at the right of the picker row;
+one `DataList` grid — Category (flex), one 72 px right-aligned column
+per month titled by bare month (`Jan`…`Dec`; the year rides in the
+picker), Total (right, 100 px) and the **Summary Δ column**: right,
+110 px, `flow::money`, holding the row's year total minus the
+same-named row's total last year (positive = more money flowed, so
+more spend on expense rows; a row new this year carries its full
+total), then a Top merchants card (name, muted `N×` count, amount).
+**Export** writes the same category × month grid with Total and Δ —
+plain decimal units, `Δ vs <last year>` header — as CSV or as a
+self-contained HTML report, each through a save dialog defaulting to
+`~/Desktop/financi-year-<year>.<ext>`, the result a toast naming the
+path (cancelled dialogs say nothing).
 
 **Imports.** `PageHeader` actions: **Import CSV** (primary), **Undo**
 (two-click, newest import, disabled with no history), **Export**,

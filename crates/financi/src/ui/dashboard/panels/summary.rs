@@ -111,6 +111,32 @@ impl DashboardState {
     /// are always `Income`, `Spend` and `Net`.
     pub(in crate::ui) fn summary_rows(&self) -> Vec<SummaryRowView> {
         let n = self.summary.rows.len();
+        // 024 T4: the prior-year row totals keyed the way the views key
+        // rows (category id, `uncat`, or the fixed `income`/`spend`/`net`
+        // by position — the prior summary has the query's row shape), so
+        // the Δ lookup below is one map get per row.
+        let prior: Option<std::collections::HashMap<SharedString, i64>> =
+            self.prior_summary.as_ref().map(|p| {
+                let n = p.rows.len();
+                p.rows
+                    .iter()
+                    .enumerate()
+                    .map(|(ix, row)| {
+                        let key: SharedString = if ix + 3 >= n {
+                            match n - ix {
+                                3 => "income".into(),
+                                2 => "spend".into(),
+                                _ => "net".into(),
+                            }
+                        } else {
+                            row.id
+                                .map(|id| SharedString::from(id.to_string()))
+                                .unwrap_or_else(|| "uncat".into())
+                        };
+                        (key, row.total)
+                    })
+                    .collect()
+            });
         let mut views = Vec::with_capacity(n);
         for (ix, row) in self.summary.rows.iter().enumerate() {
             let kind = if ix + 3 >= n {
@@ -159,12 +185,36 @@ impl DashboardState {
                     .map(|id| SharedString::from(id.to_string()))
                     .unwrap_or_else(|| SharedString::from(format!("row-{ix}"))),
             };
+            // 024 T4: the Δ cell — this row's `Total` minus the same row's
+            // `Total` over the range twelve months back (a row absent last
+            // year carries its full total, the Reports grid's rule). The
+            // percent is against the prior total's size; a zero prior has
+            // no percentage.
+            let delta = self.filter.vs_last_year.then(|| {
+                let prev = prior
+                    .as_ref()
+                    .and_then(|m| m.get(&key))
+                    .copied()
+                    .unwrap_or(0);
+                let cents = row.total - prev;
+                SummaryDelta {
+                    cents,
+                    amount: SharedString::from(flow::money(cents)),
+                    pct: (prev != 0).then(|| {
+                        SharedString::from(format!(
+                            "{:+.0}%",
+                            cents as f64 / prev.abs() as f64 * 100.
+                        ))
+                    }),
+                }
+            });
             views.push(SummaryRowView {
                 id: row.id,
                 name: row.name.clone().into(),
                 kind,
                 cents,
                 cells,
+                delta,
                 key,
             });
         }
@@ -269,6 +319,10 @@ impl DashboardState {
         const NAME_W: f32 = 160.;
         const MONTH_W: f32 = 88.;
         const TOTAL_W: f32 = 96.;
+        // 024 T4: the pinned Δ column after `Total` — as wide as the
+        // Reports grid's Δ column. Present only while "vs last year" is on.
+        const DELTA_W: f32 = 110.;
+        let show_delta = self.filter.vs_last_year;
         let month_count = month_values.len();
         // 3.102: horizontal windowing — only the columns inside the month
         // zone, plus two of overscan on each side, are built; leading and
@@ -399,7 +453,20 @@ impl DashboardState {
                     .text_sm()
                     .text_color(muted)
                     .child("Total"),
-            );
+            )
+            // 024 T4: the Δ column's heading, pinned like `Total`.
+            .when(show_delta, |h| {
+                h.child(
+                    div()
+                        .w(px(DELTA_W))
+                        .flex_none()
+                        .text_right()
+                        .text_sm()
+                        .text_color(muted)
+                        .debug_selector(|| "summary:delta-header".into())
+                        .child("Δ"),
+                )
+            });
 
         // Pinned row height: the row markup pins a fixed height —
         // `text_sm` (15 px, a 22.5 px line box) plus `py_1`
@@ -643,6 +710,38 @@ impl DashboardState {
                 }
             }
 
+            // 024 T4: the pinned Δ cell, built outside the month window
+            // exactly like `Total`. Amount then muted percent; more spend
+            // than last year is `danger` on the spend rows (parents,
+            // children, `Uncategorized`, `Spend`) — more income and a
+            // rising `Net` keep the default colour.
+            let delta_cell: AnyElement = match row.delta.as_ref() {
+                Some(d) => {
+                    let up = d.cents > 0
+                        && matches!(
+                            row.kind,
+                            SummaryRowKind::Parent { .. }
+                                | SummaryRowKind::Child
+                                | SummaryRowKind::Uncategorized
+                                | SummaryRowKind::Spend
+                        );
+                    h_flex()
+                        .w(px(DELTA_W))
+                        .flex_none()
+                        .justify_end()
+                        .gap_1()
+                        .text_sm()
+                        .debug_selector(move || format!("summary:delta:{ix}"))
+                        .when(up, |c| c.text_color(danger))
+                        .child(d.amount.clone())
+                        .when_some(d.pct.clone(), |c, pct| {
+                            c.child(div().text_xs().text_color(muted).child(pct))
+                        })
+                        .into_any_element()
+                }
+                None => div().w(px(DELTA_W)).flex_none().into_any_element(),
+            };
+
             // 3.46: the selected category's whole row carries `list_active`
             // (the legend and summary always agree on the selection); the
             // `Uncategorized` row highlights for the checkbox too.
@@ -697,6 +796,7 @@ impl DashboardState {
                         ),
                     )
                     .child(total_cell)
+                    .when(show_delta, |r| r.child(delta_cell))
                     .into_any_element(),
             )
         }));
@@ -755,6 +855,7 @@ impl DashboardState {
             // The month strip's horizontal scrollbar (3.30): a thin overlay
             // pinned to the panel's bottom edge, inset to span only the
             // month zone — the name column and `Total` stay clear of it.
+            // 024 T4: the Δ column, when it shows, is inset too.
             // 3.26: `Always` comes from the app-wide theme mode now; it
             // disappears by itself when every month fits.
             .child(
@@ -762,7 +863,10 @@ impl DashboardState {
                     .id("summary-hscrollbar")
                     .absolute()
                     .left(px(20. + NAME_W + 8.))
-                    .right(px(20. + TOTAL_W + 8.))
+                    .right(px(20.
+                        + TOTAL_W
+                        + 8.
+                        + if show_delta { DELTA_W + 8. } else { 0. }))
                     .bottom(px(4.))
                     .h(px(12.))
                     .child(Scrollbar::horizontal(&self.summary_scroll).viewport_from_layout()),

@@ -21,6 +21,11 @@ pub(crate) struct DashboardFilter {
     /// The "Uncategorized only" and "Show hidden" table toggles.
     pub(in crate::ui) uncategorized_only: bool,
     pub(in crate::ui) show_hidden: bool,
+    /// 024 T4: the Options popover's "vs last year" toggle — adds the
+    /// summary's Δ column, comparing the range with the same range twelve
+    /// months back. A display option, not a filter: it never narrows the
+    /// rows, so it is not persisted.
+    pub(in crate::ui) vs_last_year: bool,
     /// The legend selection (3.5) and the summary-cell month (3.6) —
     /// the dashboard's category and month narrowing — and the chart and
     /// legend's drill-down level (`None` = the parent level).
@@ -107,6 +112,10 @@ pub(crate) struct DashboardData {
     pub(in crate::ui) total: usize,
     pub(in crate::ui) chart: Vec<CategorySpend>,
     pub(in crate::ui) summary: MonthlySummary,
+    /// 024 T4: the same summary over the range shifted twelve months back
+    /// — `Some` only while the "vs last year" option is on; the summary's
+    /// Δ column is current minus prior, row by row.
+    pub(in crate::ui) prior: Option<MonthlySummary>,
     pub(in crate::ui) view_filter: ViewFilter,
     pub(in crate::ui) settings: Option<(DateRange, bool)>,
 }
@@ -173,6 +182,9 @@ pub(crate) fn load_dashboard(
                 months: Vec::new(),
                 rows: Vec::new(),
             },
+            // 024 T4: no rows means nothing to compare either — and no
+            // prior-year query on this trip.
+            prior: None,
             view_filter,
             settings,
         });
@@ -207,14 +219,36 @@ pub(crate) fn load_dashboard(
             (chart, summary)
         }
     };
+    // 024 T4: "vs last year" adds one query to this same trip — the same
+    // filter with its range moved back twelve months. It only runs while
+    // the option is on; the Δ column subtracts it from `summary` row-wise.
+    let prior = if filter.vs_last_year {
+        let prior_filter = ViewFilter {
+            from: prior_year(view_filter.from),
+            to: prior_year(view_filter.to),
+            ..view_filter.clone()
+        };
+        log.record("monthly_summary_prior_year");
+        Some(monthly_summary(c, &prior_filter, &narrow)?)
+    } else {
+        None
+    };
     Ok(DashboardData {
         rows,
         total,
         chart,
         summary,
+        prior,
         view_filter,
         settings,
     })
+}
+
+/// 024 T4: the same calendar date twelve months earlier (`checked_sub_months`
+/// clamps a 29 Feb to 28 Feb; the open-range sentinels stay inside chrono's
+/// range, so the fallback never fires in practice).
+fn prior_year(d: NaiveDate) -> NaiveDate {
+    d.checked_sub_months(chrono::Months::new(12)).unwrap_or(d)
 }
 
 impl DashboardState {
@@ -542,6 +576,9 @@ impl DashboardState {
                 .set_offset(point(px(-1_000_000.), px(0.)));
         }
         self.summary = data.summary;
+        // 024 T4: the Δ column's other half rides the same load; `None`
+        // whenever the option is off, so the column leaves with it.
+        self.prior_summary = data.prior;
         // 3.85: the grid's cached views follow the summary.
         self.summary_views_dirty = true;
         // 3.93: and so do the stacked bars' shaped months.

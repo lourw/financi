@@ -23,7 +23,7 @@ fn history_time(iso: &str) -> String {
 /// The save dialogs' directory (5.3, 004 T4): the Desktop, falling back
 /// to the home directory where the platform has no Desktop (and `.`
 /// where there is neither).
-fn save_dir() -> PathBuf {
+pub(crate) fn save_dir() -> PathBuf {
     directories::UserDirs::new()
         .and_then(|dirs| {
             dirs.desktop_dir()

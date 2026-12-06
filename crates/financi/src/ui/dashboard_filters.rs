@@ -237,16 +237,18 @@ impl DashboardState {
             })
     }
     /// Options popover (3.35): the three filter toggles that used to sit in
-    /// the filter rows — same state and handlers. The trigger counts how
-    /// many are on. Right-anchored so it opens inside the page.
+    /// the filter rows — same state and handlers — plus, since 024 T4, the
+    /// "vs last year" summary column. The trigger counts how many are on.
+    /// Right-anchored so it opens inside the page.
     pub(super) fn options_popover(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let shell = cx.entity();
-        let (transfers, uncategorized, hidden) = (
+        let (transfers, uncategorized, hidden, delta) = (
             self.filter.include_transfers,
             self.filter.uncategorized_only,
             self.filter.show_hidden,
+            self.filter.vs_last_year,
         );
-        let on = [transfers, uncategorized, hidden]
+        let on = [transfers, uncategorized, hidden, delta]
             .iter()
             .filter(|b| **b)
             .count();
@@ -262,7 +264,7 @@ impl DashboardState {
                     .label(label),
             )
             .content(move |_, _, _| {
-                let (s1, s2, s3) = (shell.clone(), shell.clone(), shell.clone());
+                let (s1, s2, s3, s4) = (shell.clone(), shell.clone(), shell.clone(), shell.clone());
                 v_flex()
                     .gap_2()
                     .child(
@@ -289,6 +291,17 @@ impl DashboardState {
                             .on_click(move |on: &bool, window, cx| {
                                 s3.update(cx, |this, cx| {
                                     this.set_show_hidden(*on, window, cx);
+                                });
+                            }),
+                    )
+                    // 024 T4: the Summary's Δ column — amount and % per
+                    // row against the same range a year earlier.
+                    .child(
+                        filter_checkbox("vs-last-year", delta)
+                            .label("vs last year")
+                            .on_click(move |on: &bool, window, cx| {
+                                s4.update(cx, |this, cx| {
+                                    this.set_vs_last_year(*on, window, cx);
                                 });
                             }),
                     )

@@ -42,8 +42,8 @@ pub(super) use self::table::{LoadMoreFn, ShowRuleFn, UnpairFn};
 pub use self::table::{RowMenuItem, RowShowRule, TxTable, row_menu_items, row_show_rule};
 #[allow(unused_imports)] // used by tests via `ui::…`
 pub(super) use self::view::{
-    ChartRow, DashboardBody, LegendSelection, SummaryRowKind, SummaryRowView, TX_FIXED_W,
-    tx_flex_widths,
+    ChartRow, DashboardBody, LegendSelection, SummaryDelta, SummaryRowKind, SummaryRowView,
+    TX_FIXED_W, tx_flex_widths,
 };
 
 // 017 T4: the test clock pin, in its own group so the import sort above

@@ -17,6 +17,7 @@ mod imports;
 mod page;
 mod queue;
 mod recurring;
+mod reports;
 mod rules;
 mod sidebar;
 mod transfers;
@@ -30,6 +31,7 @@ use self::imports::*;
 use self::page::{Cancel, PageEntity as _, PageEvent};
 use self::queue::*;
 use self::recurring::*;
+use self::reports::*;
 use self::rules::*;
 use self::transfers::*;
 use self::widgets::*;
@@ -118,6 +120,8 @@ pub enum Page {
     Flags,
     /// v1.3: the recurring series list (AC5).
     Recurring,
+    /// 024: the Reports page — monthly and yearly review (AC3).
+    Reports,
     Imports,
 }
 
@@ -134,6 +138,7 @@ impl Page {
             Page::Transfers => "page-transfers",
             Page::Flags => "page-flags",
             Page::Recurring => "page-recurring",
+            Page::Reports => "page-reports",
             Page::Imports => "page-imports",
         }
     }
@@ -236,6 +241,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", Cancel, Some("Imports")),
         KeyBinding::new("escape", Cancel, Some("Rules")),
         KeyBinding::new("escape", Cancel, Some("Queue")),
+        KeyBinding::new("escape", Cancel, Some("Reports")),
     ]);
     // 018 AC1/AC2: the queue page's row keyboard — ↑/↓ and j/k move the
     // focused row, Enter/Space categorizes it with its picker's pick. On
@@ -530,6 +536,8 @@ pub struct Shell {
     flags: Entity<FlagsPage>,
     /// v1.3: the Recurring page, an entity like the others.
     recurring: Entity<RecurringPage>,
+    /// 024: the Reports page, an entity like the others.
+    reports: Entity<ReportsPage>,
     imports: Entity<ImportsPage>,
     _subs: Vec<Subscription>,
 }
@@ -559,6 +567,8 @@ impl Render for Shell {
             Page::Flags => self.flags.clone().into_any_element(),
             // v1.3: the Recurring page renders itself.
             Page::Recurring => self.recurring.clone().into_any_element(),
+            // 024: the Reports page renders itself.
+            Page::Reports => self.reports.clone().into_any_element(),
             Page::Imports => self.imports.clone().into_any_element(),
         };
         // 3.11: key the page area by the page. A switch to another page
@@ -638,6 +648,8 @@ impl Shell {
         // v1.3: the Recurring page entity, built like the others.
         let recurring = cx
             .new(|cx| RecurringPage::new(db.clone(), writes_blocked.clone(), &catalog, window, cx));
+        // 024: the Reports page entity; read-only, so no write guard.
+        let reports = cx.new(|cx| ReportsPage::new(db.clone(), &catalog, window, cx));
         let imports = cx.new(|cx| {
             ImportsPage::new(
                 db.clone(),
@@ -728,6 +740,9 @@ impl Shell {
         let recurring_events = cx.subscribe_in(&recurring, window, |this, _, ev, window, cx| {
             this.on_page_event(ev, window, cx);
         });
+        let reports_events = cx.subscribe_in(&reports, window, |this, _, ev, window, cx| {
+            this.on_page_event(ev, window, cx);
+        });
         // 3.80: the Categories page paints the shared rule rows from the
         // Rules page's state, so a page notify repaints the shell.
         let rules_paint = cx.observe(&rules_page, |_, _, cx| cx.notify());
@@ -760,6 +775,7 @@ impl Shell {
             transfers,
             flags,
             recurring,
+            reports,
             imports,
             _subs: vec![
                 categories_events,
@@ -771,6 +787,7 @@ impl Shell {
                 queue_events,
                 flags_events,
                 recurring_events,
+                reports_events,
             ],
         };
         // 3.78: the one mapping. Every reload the catalog finishes lands
@@ -967,6 +984,8 @@ impl Shell {
             .update(cx, |p, cx| p.set_visible(page == Page::Flags, cx));
         self.recurring
             .update(cx, |p, cx| p.set_visible(page == Page::Recurring, cx));
+        self.reports
+            .update(cx, |p, cx| p.set_visible(page == Page::Reports, cx));
         self.categories_view.update(cx, |p, cx| {
             p.close_transient(cx);
             p.set_visible(page == Page::Categories, cx);

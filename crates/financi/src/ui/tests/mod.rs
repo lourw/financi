@@ -56,6 +56,7 @@ mod perf;
 mod queue;
 mod recurring;
 mod reloads;
+mod reports;
 mod rules;
 mod sidebar;
 mod transfers;
@@ -500,6 +501,7 @@ const PAGE_NAMESPACES: &[&str] = &[
     "panel",
     "queue",
     "recurring",
+    "reports",
     "rules",
     "sidebar",
     "stacked",
@@ -1107,7 +1109,7 @@ fn page_switches_paint_only_the_current_page(cx: &mut TestAppContext) {
             Page::Rules => vec!["page:page-rules"],
             Page::Flags => vec!["page:page-flags"],
             Page::Recurring => vec!["page:page-recurring"],
-            Page::Transfers | Page::Imports => vec![],
+            Page::Transfers | Page::Imports | Page::Reports => vec![],
         }
     };
 

@@ -297,6 +297,24 @@ impl DashboardState {
         self.reload(cx);
     }
 
+    /// 024 T4: the "vs last year" checkbox — the summary's Δ column. Not
+    /// a filter (nothing narrows), so it persists nowhere; the reload
+    /// re-runs the one dashboard trip, which adds the prior-year summary
+    /// query while the option is on.
+    pub(in crate::ui) fn set_vs_last_year(
+        &mut self,
+        on: bool,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if on == self.filter.vs_last_year {
+            return;
+        }
+        self.filter.vs_last_year = on;
+        self.changed(DashboardChanges::FILTER, cx);
+        self.reload(cx);
+    }
+
     /// A header sort icon was clicked: adopt the new ordering and re-query.
     /// This runs through `on_sort` from inside the table's own update, so it
     /// must not touch the table entity again (that would double-lease and

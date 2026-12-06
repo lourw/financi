@@ -186,6 +186,9 @@ impl Shell {
         // v1.3: plain item under *Organize*, no pill (ui-conventions,
         // *Recurring*): "ignored" is not an actionable count.
         let recurring = self.nav_item("Recurring", IconName::Repeat, Page::Recurring, cx);
+        // 024: the Reports page under a new *Insights* section (AC3),
+        // a plain item — the page has nothing actionable to count.
+        let reports = self.nav_item("Reports", IconName::ChartPie, Page::Reports, cx);
         let imports = self.nav_item("Imports", IconName::Download, Page::Imports, cx);
 
         Sidebar::new("nav")
@@ -200,6 +203,8 @@ impl Shell {
             .child(NavItem::Item(Box::new(transfers)))
             .child(NavItem::Item(Box::new(flags)))
             .child(NavItem::Item(Box::new(recurring)))
+            .child(NavItem::Section("Insights".into()))
+            .child(NavItem::Item(Box::new(reports)))
             .child(NavItem::Section("Data".into()))
             .child(NavItem::Item(Box::new(imports)))
             .footer(

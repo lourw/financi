@@ -49,6 +49,8 @@ pub use recurring::{
 pub mod repair;
 pub use repair::{repair_misclassified_card_payments, repair_row_hashes_from_bytes};
 
+pub mod reports;
+
 pub mod rules;
 pub use rules::{add_rule, delete_rule, list_rules, update_rule};
 
@@ -110,6 +112,8 @@ pub enum DbError {
     JobPanicked,
     #[error("job superseded by a newer one with the same key")]
     Superseded,
+    #[error("not a valid YYYY-MM month or year: {month}")]
+    BadMonth { month: String },
     #[error(transparent)]
     WorkerGone(#[from] worker::WorkerGone),
     #[error("unknown institution {0:?}")]

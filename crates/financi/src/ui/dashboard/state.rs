@@ -129,6 +129,10 @@ pub(crate) struct DashboardState {
     pub(in crate::ui) chart_rows: Vec<CategorySpend>,
     /// The summary panel and the parents whose child rows are expanded.
     pub(in crate::ui) summary: MonthlySummary,
+    /// 024 T4: the "vs last year" option's other half — the same summary
+    /// over the range twelve months back, `Some` only while the option is
+    /// on. The grid's Δ column is `summary` minus this, row by row.
+    pub(in crate::ui) prior_summary: Option<MonthlySummary>,
     /// 3.85: the cached `summary_rows()` the grid renders from — built
     /// once per summary load, parent toggle or category change, not per
     /// frame.
@@ -555,6 +559,7 @@ impl DashboardState {
                 months: Vec::new(),
                 rows: Vec::new(),
             },
+            prior_summary: None,
             summary_views: Rc::new(Vec::new()),
             summary_views_dirty: true,
             #[cfg(test)]

@@ -88,6 +88,20 @@ pub(crate) enum SummaryRowKind {
     Net,
 }
 
+/// One row's "vs last year" Δ cell (024 T4): what the row's `Total` moved
+/// against the same row's total over the range twelve months back. The
+/// drawn text arrives pre-formatted (3.85): the amount through
+/// `flow::money`, the percent `{:+.0}%` in muted `text_xs` — `None` when
+/// the prior total was zero and a percentage has no meaning.
+#[derive(Clone, Debug)]
+pub(crate) struct SummaryDelta {
+    /// Current total minus prior total, raw cents — what the danger
+    /// colour (more spend than last year) reads.
+    pub(in crate::ui) cents: i64,
+    pub(in crate::ui) amount: SharedString,
+    pub(in crate::ui) pct: Option<SharedString>,
+}
+
 /// A summary row prepared for drawing: the grid values in month order with
 /// the `Total` last. 3.85: the cells arrive pre-formatted and the row
 /// carries its element-id key, so the grid's render path formats nothing
@@ -102,6 +116,9 @@ pub(crate) struct SummaryRowView {
     pub(in crate::ui) cents: Vec<i64>,
     /// `cents` through `flow::money` — the drawn text.
     pub(in crate::ui) cells: Vec<SharedString>,
+    /// 024 T4: the Δ column's contents — `Some` only while the "vs last
+    /// year" option is on.
+    pub(in crate::ui) delta: Option<SummaryDelta>,
     /// Element-id key: the category id, or `income` / `spend` / `net` /
     /// `uncat` for the fixed rows. 3.85: ids follow the category, not the
     /// row's position, so a collapsed sibling cannot collide.

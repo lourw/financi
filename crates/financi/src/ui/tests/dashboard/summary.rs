@@ -621,3 +621,155 @@ fn uncategorized_is_the_last_summary_category_row_whatever_its_amount(cx: &mut T
         assert_eq!(rows[2].cents, [5200, 0, 5200]);
     });
 }
+
+/// 024 T4: [`seed_summary_rows`] plus the same categories a year earlier,
+/// so a Mar–Apr 2026 range has a real prior-year window. Prior totals
+/// (Mar–Apr 2025): Food 1 050 (Groceries 700 + Restaurants 350),
+/// Transport 300, Uncategorized 200, Income 200 000.
+fn seed_delta_rows(conn: &financi_db::rusqlite::Connection) {
+    seed_summary_rows(conn);
+    let (acct, import) = conn
+        .query_row(
+            "SELECT account_id, import_id FROM transactions LIMIT 1",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+        )
+        .unwrap();
+    let cat = |name: &str| -> i64 {
+        conn.query_row("SELECT id FROM categories WHERE name = ?1", [name], |r| {
+            r.get(0)
+        })
+        .unwrap()
+    };
+    let mut line = 20i64;
+    let mut txn = |date: &str, cents: i64, category: Option<i64>| {
+        conn.execute(
+            "INSERT INTO transactions (account_id, import_id, source_line, raw_bytes,
+                                       row_hash, posted_date, amount_cents,
+                                       description_raw, category_id)
+             VALUES (?1, ?2, ?3, X'00', ?4, ?5, ?6, ?7, ?8)",
+            (
+                acct,
+                import,
+                line,
+                format!("delta-hash-{line}"),
+                date,
+                cents,
+                "PRIOR YEAR",
+                category,
+            ),
+        )
+        .unwrap();
+        line += 1;
+    };
+    txn("2025-03-10", -700, Some(cat("Groceries")));
+    txn("2025-04-10", -350, Some(cat("Restaurants")));
+    txn("2025-04-10", -300, Some(cat("Bus")));
+    txn("2025-03-10", -200, None);
+    txn("2025-03-15", 100_000, Some(cat("Salary")));
+    txn("2025-04-15", 100_000, Some(cat("Salary")));
+}
+
+/// Switch to a Custom range and pick both ends (the picker path the
+/// `date_range` tests use).
+fn set_custom_range(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<Shell>,
+    from: NaiveDate,
+    to: NaiveDate,
+) {
+    with_window(cx, handle, |window, cx| {
+        dash(cx, shell).update(cx, |d, cx| {
+            d.change_date_preset(DatePreset::Custom, window, cx);
+        });
+    });
+    with_window(cx, handle, |window, cx| {
+        dash(cx, shell).update(cx, |d, cx| {
+            d.date_picked(false, from, window, cx);
+            d.date_picked(true, to, window, cx);
+        });
+    });
+}
+
+/// 024 T4 (AC5): the "vs last year" toggle in the Options popover adds a Δ
+/// column — every row's Δ is its `Total` minus the same row's `Total` over
+/// the same filters shifted twelve months back. Mar–Apr 2026 against
+/// Mar–Apr 2025: Food 2 100 vs 1 050 (Δ 1 050, +100%), Transport and
+/// Uncategorized unchanged (Δ 0), Income 421 000 vs 200 000. Off again,
+/// the column and the prior-year data go away.
+#[gpui::test]
+fn summary_delta_column_compares_last_year(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_delta_rows);
+    set_custom_range(
+        cx,
+        handle,
+        &shell,
+        NaiveDate::from_ymd_opt(2026, 3, 1).unwrap(),
+        NaiveDate::from_ymd_opt(2026, 4, 30).unwrap(),
+    );
+    wait_until(cx, "grid covers the 2026 months", |cx| {
+        dash(cx, &shell).read(cx).summary.months == ["2026-03", "2026-04"]
+    });
+    // Off by default: no Δ on any row and no prior-year fetch.
+    cx.update(|cx| {
+        let d = dash(cx, &shell).read(cx);
+        assert!(!d.filter.vs_last_year);
+        assert!(d.prior_summary.is_none());
+        assert!(d.summary_rows().iter().all(|r| r.delta.is_none()));
+    });
+    draw_frame(cx, handle);
+    assert!(
+        !paints(cx, handle, "summary:delta-header"),
+        "no Δ column while the option is off"
+    );
+
+    // Toggle it on through the Options popover, like a user.
+    click(cx, handle, "filters:options");
+    draw_frame(cx, handle);
+    assert!(
+        paints(cx, handle, "checkbox:vs-last-year"),
+        "the Options popover renders the vs-last-year checkbox"
+    );
+    click(cx, handle, "checkbox:vs-last-year");
+    wait_until(cx, "the prior-year summary lands with the Δ", |cx| {
+        let d = dash(cx, &shell).read(cx);
+        d.filter.vs_last_year
+            && d.prior_summary.is_some()
+            && d.summary_rows().iter().all(|r| r.delta.is_some())
+    });
+    draw_frame(cx, handle);
+    assert!(
+        paints(cx, handle, "summary:delta-header"),
+        "the Δ column header paints when the option is on"
+    );
+    cx.update(|cx| {
+        let rows = dash(cx, &shell).read(cx).summary_rows();
+        let delta = |name: &str| {
+            rows.iter()
+                .find(|r| r.name == name)
+                .expect("summary row")
+                .delta
+                .clone()
+                .expect("Δ while the option is on")
+        };
+        // Food: 2 100 now against 1 050 a year earlier.
+        let food = delta("Food");
+        assert_eq!((food.cents, food.amount.as_str()), (1050, "$10.50"));
+        assert_eq!(food.pct.as_deref(), Some("+100%"));
+        assert_eq!(delta("Transport").cents, 0);
+        assert_eq!(delta("Uncategorized").cents, 0);
+        assert_eq!(delta("Income").cents, 221_000);
+        assert_eq!(delta("Spend").cents, 1050);
+        assert_eq!(delta("Net").cents, 219_950);
+    });
+
+    // Toggle off: the prior-year fetch stops and the column disappears.
+    click(cx, handle, "checkbox:vs-last-year:checked");
+    wait_until(cx, "prior summary cleared", |cx| {
+        let d = dash(cx, &shell).read(cx);
+        !d.filter.vs_last_year
+            && d.prior_summary.is_none()
+            && d.summary_rows().iter().all(|r| r.delta.is_none())
+    });
+}

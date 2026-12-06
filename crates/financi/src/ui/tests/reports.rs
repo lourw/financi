@@ -1,0 +1,232 @@
+//! Tests for the Reports page (024 AC3/AC4): the Monthly review tab —
+//! the default month (the previous calendar month) and the biggest-
+//! change category with its amount — and the Year in review tab: the
+//! category grid's Δ vs last year and the CSV export through the save
+//! dialog.
+
+use super::*;
+
+/// AC3: opening Reports shows the Monthly review of the last full month
+/// (Oct 2026 under the pinned 2026-11-15 clock), and the biggest change
+/// against the trailing 6-month average paints with its amount:
+/// Groceries ran -10 000 Apr–Sep (avg 10 000) and -50 000 in October,
+/// so its row carries a +40 000 change; flat Coffee (change 0) is not
+/// listed at all.
+#[gpui::test]
+fn monthly_review_shows_biggest_changes(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| {
+        let account = create_account(conn, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        conn.execute(
+            "INSERT INTO imports (account_id, parser_id, file_name, imported_at, header_raw,
+                                  encoding, has_bom, line_ending, trailing_newline, row_count)
+             VALUES (?1, 'amex', 'seed.csv', '2026-11-08', X'00', 'utf-8', 0, 'lf', 0, 13)",
+            [account],
+        )
+        .unwrap();
+        let import = conn.last_insert_rowid();
+        let groceries =
+            financi_db::categories::create_parent(conn, "Groceries", CategoryKind::Expense)
+                .unwrap();
+        let coffee =
+            financi_db::categories::create_parent(conn, "Coffee", CategoryKind::Expense).unwrap();
+        // Direct inserts, categorized so the review groups them under
+        // real categories (style: `tests/recurring.rs`).
+        let mut line = 0i64;
+        let mut insert = |date: &str, cents: i64, merchant: &str, category: i64| {
+            line += 1;
+            conn.execute(
+                "INSERT INTO transactions (account_id, import_id, source_line, raw_bytes,
+                                           row_hash, posted_date, processed_date, amount_cents,
+                                           description_raw, merchant, category_id)
+                 VALUES (?1, ?2, ?3, X'00', ?4, ?5, ?5, ?6, ?7, ?7, ?8)",
+                (
+                    account,
+                    import,
+                    line,
+                    format!("hash-{account}-{line}"),
+                    date,
+                    cents,
+                    merchant,
+                    category,
+                ),
+            )
+            .unwrap();
+        };
+        // Groceries: -10 000 on the 5th, Apr–Sep 2026; -50 000 in Oct.
+        for m in 4..=9 {
+            insert(&format!("2026-{m:02}-05"), -10_000, "GROCER", groceries);
+        }
+        insert("2026-10-05", -50_000, "GROCER", groceries);
+        // Coffee: flat -5 000 on the 6th, Apr–Oct 2026 (zero change).
+        for m in 4..=10 {
+            insert(&format!("2026-{m:02}-06"), -5_000, "CAFE", coffee);
+        }
+    });
+    wait_idle(cx, &shell);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Reports, cx)));
+    wait_until(cx, "the monthly review loads", |cx| {
+        shell.read(cx).reports.read(cx).review.is_some()
+    });
+    settle(cx, handle);
+    // Default month: the previous calendar month of the pinned today
+    // (2026-11-15), i.e. Oct 2026.
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).reports.read(cx).month.clone()),
+        "2026-10",
+        "the review opens on the last full month"
+    );
+    assert!(
+        paints(cx, handle, "reports:monthly"),
+        "the Monthly review tab body paints"
+    );
+    assert!(
+        paints(cx, handle, "reports:month:2026-10"),
+        "the month picker shows the default month"
+    );
+    assert!(
+        paints(cx, handle, "reports:change:Groceries:40000"),
+        "the biggest-change category paints with its change amount"
+    );
+    assert!(
+        !paints(cx, handle, "reports:change:Coffee:0"),
+        "a category with no change is not listed"
+    );
+}
+
+/// A scratch path beside a fresh per-test directory (the export files
+/// land here, never in the repository; the Imports tests' pattern).
+fn scratch_file(name: &str) -> PathBuf {
+    let dir = temp_db_path()
+        .parent()
+        .expect("scratch db path has a parent")
+        .to_path_buf();
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(name)
+}
+
+/// Two years of spend rows for the Year tab: Groceries −30 000 in each
+/// of Jan and Feb 2026 (year total 60 000) against −20 000 in June 2025
+/// (Δ +40 000); Coffee −5 000 in Mar 2026 and nothing in 2025 (Δ 5 000).
+fn seed_years(conn: &financi_db::rusqlite::Connection) {
+    let account = create_account(conn, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+    conn.execute(
+        "INSERT INTO imports (account_id, parser_id, file_name, imported_at, header_raw,
+                              encoding, has_bom, line_ending, trailing_newline, row_count)
+         VALUES (?1, 'amex', 'seed.csv', '2026-11-08', X'00', 'utf-8', 0, 'lf', 0, 4)",
+        [account],
+    )
+    .unwrap();
+    let import = conn.last_insert_rowid();
+    let groceries =
+        financi_db::categories::create_parent(conn, "Groceries", CategoryKind::Expense).unwrap();
+    let coffee =
+        financi_db::categories::create_parent(conn, "Coffee", CategoryKind::Expense).unwrap();
+    let mut line = 0i64;
+    let mut insert = |date: &str, cents: i64, category: i64| {
+        line += 1;
+        conn.execute(
+            "INSERT INTO transactions (account_id, import_id, source_line, raw_bytes,
+                                       row_hash, posted_date, processed_date, amount_cents,
+                                       description_raw, merchant, category_id)
+             VALUES (?1, ?2, ?3, X'00', ?4, ?5, ?5, ?6, ?7, ?7, ?8)",
+            (
+                account,
+                import,
+                line,
+                format!("hash-{account}-{line}"),
+                date,
+                cents,
+                "SHOP",
+                category,
+            ),
+        )
+        .unwrap();
+    };
+    insert("2025-06-05", -20_000, groceries);
+    insert("2026-01-05", -30_000, groceries);
+    insert("2026-02-05", -30_000, groceries);
+    insert("2026-03-05", -5_000, coffee);
+}
+
+/// AC3: the Year in review tab lists each category with its year total
+/// and the Δ against last year — Groceries ran 60 000 in 2026 against
+/// 20 000 in 2025, so its row carries +40 000.
+#[gpui::test]
+fn year_review_lists_categories_with_delta(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_years);
+    wait_idle(cx, &shell);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Reports, cx)));
+    wait_until(cx, "the year review loads", |cx| {
+        shell.read(cx).reports.read(cx).year_review.is_some()
+    });
+    settle(cx, handle);
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).reports.read(cx).year),
+        2026,
+        "the year picker opens on the pinable today's year"
+    );
+    click(cx, handle, "reports:tab:year");
+    settle(cx, handle);
+    assert!(
+        paints(cx, handle, "reports:year"),
+        "the Year in review tab body paints"
+    );
+    assert!(
+        paints(cx, handle, "reports:year:2026"),
+        "the year picker shows 2026"
+    );
+    assert!(
+        paints(cx, handle, "reports:year-category:Groceries:40000"),
+        "Groceries paints with its Δ vs last year"
+    );
+    assert!(
+        paints(cx, handle, "reports:year-category:Coffee:5000"),
+        "a category new this year carries its full total as Δ"
+    );
+}
+
+/// AC4: the Export menu writes the year's CSV — one row per summary
+/// row with every month column, the year Total and the Δ vs last year
+/// in plain decimal units — through a save dialog, and the toast
+/// carries the path.
+#[gpui::test]
+fn year_review_exports_csv(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_years);
+    wait_idle(cx, &shell);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Reports, cx)));
+    wait_until(cx, "the year review loads", |cx| {
+        shell.read(cx).reports.read(cx).year_review.is_some()
+    });
+    settle(cx, handle);
+    click(cx, handle, "reports:tab:year");
+    settle(cx, handle);
+    let csv = scratch_file("year.csv");
+
+    click(cx, handle, "reports:export");
+    draw_frame(cx, handle);
+    click(cx, handle, "reports:export-csv");
+    assert!(
+        cx.did_prompt_for_new_path(),
+        "the Export menu opened the save dialog"
+    );
+    let dest = csv.clone();
+    cx.simulate_new_path_selection(move |_| Some(dest));
+    let expect = format!("Exported to {}", csv.display());
+    wait_until(cx, "exported toast", |cx| {
+        last_toast(&shell, cx) == Some((expect.clone(), false))
+    });
+    let written = std::fs::read_to_string(&csv).expect("the CSV was written");
+    assert_eq!(
+        written.lines().next().unwrap(),
+        "Category,2026-01,2026-02,2026-03,2026-04,2026-05,2026-06,2026-07,2026-08,2026-09,\
+         2026-10,2026-11,2026-12,Total,Δ vs 2025",
+        "the category × month + totals header"
+    );
+    assert!(
+        written.contains(
+            "Groceries,300.00,300.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,\
+             600.00,400.00"
+        ),
+        "Groceries' grid row with its total and Δ:\n{written}"
+    );
+}

@@ -1,0 +1,244 @@
+{
+  "version": 1,
+  "id": 24,
+  "slug": "add-a-reports-page-with-monthly-review-y",
+  "title": "Add a Reports page with monthly review, year in review and year-over-year",
+  "kind": "feat",
+  "scope": "reports",
+  "priority": 3,
+  "status": "merged",
+  "park_reason": "",
+  "base": "ccced0119bf82076e26979ec5cbe16324fd0c32e",
+  "created": 1795850775.8178492,
+  "updated": 1796518047.4259188,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "monthly_review and year_review queries",
+      "covers": "AC1,AC2",
+      "deps": "",
+      "status": "verified",
+      "sha": "acac76c2876e2ba142fc7f89b481b13ddb81952c",
+      "note": "monthly_review + year_review in new financi-db::reports on views' expense rules; 3 seeded tests; gate PASS (format/lint/test).",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Reports page with Monthly review tab",
+      "covers": "AC3",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "11d7dabf30c0be4feb81b8e68bcb4b9803154ad8",
+      "note": "Reports page with Monthly review tab complete; gate PASS (format, lint, test) after applying the three rustfmt diffs by hand.",
+      "fixes": 1
+    },
+    {
+      "n": 3,
+      "title": "Year in review tab with CSV/HTML export",
+      "covers": "AC3,AC4,AC6",
+      "deps": "T2",
+      "status": "verified",
+      "sha": "d72e79e043660572b0ece018ce95dc0282a04354",
+      "note": "Year in review tab + CSV/HTML exports green; gate PASS (format, lint, test) after fixing rustfmt deviations in year.rs.",
+      "fixes": 2
+    },
+    {
+      "n": 4,
+      "title": "Summary vs last year delta column",
+      "covers": "AC5,AC6",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "f017d240ea3004e9e0059c92a728cb06633712ba",
+      "note": "Summary Δ column wired to a prior-year `monthly_summary` fetch (same filters, −12 months) with pinned rendering, Options toggle, docs, and `summary_delta_column_compares_last_year`; gate PASS.",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 15,
+    "cost_usd": 0,
+    "secs": 13415.278220892,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1795850775.8194573,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1795850775.8830602,
+      "kind": "doc",
+      "msg": "imported plan (4 tasks)"
+    },
+    {
+      "ts": 1795850775.8862848,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1796504630.3689332,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1796504630.3949332,
+      "task": 1,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi-db/src/views.rs:380-520` → `crates/financi-db/src/views.rs:449-589`"
+    },
+    {
+      "ts": 1796504944.7637715,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796504960.3392353,
+      "task": 4,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi-db/src/views.rs:505-520` → `crates/financi-db/src/views.rs:574-589`"
+    },
+    {
+      "ts": 1796506420.975858,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796506443.8805113,
+      "task": 1,
+      "kind": "commit",
+      "msg": "acac76c2 3 files changed, 512 insertions(+)"
+    },
+    {
+      "ts": 1796506819.3275938,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796506826.6020472,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796507894.7206473,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796509917.65303,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796510283.5995781,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796510287.7725987,
+      "task": 2,
+      "kind": "commit",
+      "msg": "11d7dabf 6 files changed, 588 insertions(+), 1 deletion(-)"
+    },
+    {
+      "ts": 1796510723.8300905,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796510726.223351,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796512470.0259767,
+      "task": 3,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796514139.3927763,
+      "task": 3,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796514653.2725322,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796514657.8927782,
+      "task": 3,
+      "kind": "commit",
+      "msg": "d72e79e0 6 files changed, 678 insertions(+), 33 deletions(-)"
+    },
+    {
+      "ts": 1796514939.1547937,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796514945.9313984,
+      "task": 3,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796515223.392423,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796517357.4982107,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796517365.609993,
+      "task": 4,
+      "kind": "commit",
+      "msg": "f017d240 10 files changed, 369 insertions(+), 13 deletions(-)"
+    },
+    {
+      "ts": 1796517913.7924685,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796517940.693328,
+      "task": 4,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796517940.6966028,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796518036.673548,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1796518047.4274259,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}
