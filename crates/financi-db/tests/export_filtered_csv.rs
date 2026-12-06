@@ -9,13 +9,13 @@ use std::path::{Path, PathBuf};
 use financi_core::AccountKind;
 use financi_db::categories::{create_child, create_parent};
 use financi_db::export::export_filtered_csv;
-use financi_db::rusqlite::Connection;
+use financi_db::rusqlite::{Connection, limits::Limit};
 use financi_db::{
-    TxSort, TxSortColumn, TxTableFilter, ViewFilter, ViewNarrow, create_account,
-    list_transactions_filtered, open_in_memory, set_hidden,
+    TxSort, TxSortColumn, TxTableFilter, ViewFilter, ViewNarrow, add_tag, create_account,
+    list_transactions_filtered, open_in_memory, set_hidden, set_note,
 };
 
-const HEADER: &str = "Date,Account,Merchant,Category,Subcategory,Amount,Description";
+const HEADER: &str = "Date,Account,Merchant,Category,Subcategory,Amount,Description,Note,Tags";
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("financi-fcsv-{tag}-{}", uuid::Uuid::new_v4()));
@@ -97,6 +97,10 @@ fn expected_line(
         quote(&subcategory),
         format!("{sign}{}.{:02}", abs / 100, abs % 100),
         quote(&row.description),
+        // Note and Tags (025): empty for the rows these fixture tests
+        // never annotate; the dedicated test covers the populated form.
+        String::new(),
+        String::new(),
     ]
     .join(",")
 }
@@ -246,10 +250,10 @@ fn quotes_commas_and_quotes_and_keeps_amounts_signed() {
     assert_eq!(
         csv_text(&path),
         concat!(
-            "Date,Account,Merchant,Category,Subcategory,Amount,Description\n",
+            "Date,Account,Merchant,Category,Subcategory,Amount,Description,Note,Tags\n",
             "2026-11-02,American Express · Cobalt,MULTI,,,-123456789.01,\"LINE1\n",
-            "LINE2\"\n",
-            "2026-11-01,American Express · Cobalt,\"CAFÉ, \"\"BELLA\"\"\",,,0.05,\"LATTE, \"\"OAT\"\" MILK\"\n",
+            "LINE2\",,\n",
+            "2026-11-01,American Express · Cobalt,\"CAFÉ, \"\"BELLA\"\"\",,,0.05,\"LATTE, \"\"OAT\"\" MILK\",,\n",
         )
     );
     fs::remove_dir_all(&dir).unwrap();
@@ -335,5 +339,95 @@ fn written_atomically_no_temp_leftovers() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     assert_eq!(entries, vec!["out.csv".to_string()]);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn note_and_tags_columns() {
+    let conn = open_in_memory().unwrap();
+    let amex = account(&conn, "amex", "Cobalt");
+    let annotated = add(
+        &conn,
+        amex,
+        0,
+        "2026-11-01",
+        "COFFEE",
+        "COFFEE 4.25",
+        -425,
+        None,
+    );
+    add(&conn, amex, 1, "2026-11-02", "HOTEL", "HOTEL", -20000, None);
+    set_note(&conn, annotated, Some("team coffee, \"on me\"")).unwrap();
+    add_tag(&conn, annotated, "Trip").unwrap();
+    add_tag(&conn, annotated, "food").unwrap();
+    let dir = temp_dir("notetags");
+    let path = dir.join("notes.csv");
+    export(&conn, &path);
+    let text = csv_text(&path);
+    let line = text.lines().find(|l| l.contains("COFFEE")).unwrap();
+    // Note quoted like any other field; tags in case-insensitive name
+    // order joined with "; ". The un-annotated row gets two empty cells.
+    assert!(
+        line.ends_with(",\"team coffee, \"\"on me\"\"\",food; Trip"),
+        "{line}"
+    );
+    let other = text.lines().find(|l| l.contains("HOTEL")).unwrap();
+    assert!(other.ends_with(",,"), "{other}");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Regression (item 025 review): the Note/Tags lookup must not bind one
+/// variable per exported row — SQLite caps the variables per statement
+/// (`SQLITE_LIMIT_VARIABLE_NUMBER`, 32 766 by default) and the 100k-row
+/// scale fixture outgrows that. Dropping the cap below the row count is
+/// the same shape: the old single `IN (…)` list fails to prepare, while
+/// batched lookups export every row with the same Note and Tags cells.
+#[test]
+fn exports_many_rows_under_a_low_variable_limit() {
+    let conn = open_in_memory().unwrap();
+    let amex = account(&conn, "amex", "Cobalt");
+    let mut expected = std::collections::HashMap::new();
+    for i in 0..60i64 {
+        let id = add(
+            &conn,
+            amex,
+            i,
+            "2026-11-05",
+            "MERCHANT",
+            &format!("row {i}"),
+            -100,
+            None,
+        );
+        let mut cells = (String::new(), String::new());
+        if i % 2 == 0 {
+            cells.0 = format!("note {i}");
+            set_note(&conn, id, Some(&cells.0)).unwrap();
+        }
+        if i % 3 == 0 {
+            add_tag(&conn, id, "beta").unwrap();
+            add_tag(&conn, id, "Alpha").unwrap();
+            cells.1 = "Alpha; beta".into();
+        }
+        expected.insert(format!("row {i}"), cells);
+    }
+    // Fewer bindable variables than rows, so no single IN list can hold them.
+    conn.set_limit(Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 16)
+        .unwrap();
+    let dir = temp_dir("varlimit");
+    let path = dir.join("many.csv");
+    assert_eq!(export(&conn, &path), 60);
+    let text = csv_text(&path);
+    let mut lines = text.lines();
+    assert_eq!(lines.next().unwrap(), HEADER);
+    let mut seen = 0;
+    for line in lines {
+        let cells: Vec<&str> = line.split(',').collect();
+        assert_eq!(cells.len(), 9, "{line}");
+        let want = &expected[cells[6]];
+        assert_eq!(cells[7], want.0, "{line}");
+        assert_eq!(cells[8], want.1, "{line}");
+        seen += 1;
+    }
+    assert_eq!(seen, 60);
     fs::remove_dir_all(&dir).unwrap();
 }

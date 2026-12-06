@@ -17,6 +17,9 @@ use crate::ui::dashboard_filters::{
 use crate::ui::page::Cancel;
 use gpui_kit::base::dock::{DockArea, DockAreaRenderer, DockEvent, DragPanel};
 
+/// The row note/tag editor's width (025 AC2): a compact floating form.
+const ROW_EDITOR_W: Pixels = px(360.);
+
 impl DashboardState {
     /// The whole page body (3.97): the filter row, the chips and the
     /// panel stack — the four [`DashboardPanels`] entities, mounted in
@@ -44,7 +47,7 @@ impl DashboardState {
         // 3.46: "Clear all" shows while any filter differs from the default.
         let filtered = self.filter != DashboardFilter::default();
         let body = self.dashboard_body();
-        v_flex()
+        let page = v_flex()
             .w_full()
             .flex_1()
             .min_h_0()
@@ -124,6 +127,19 @@ impl DashboardState {
                             div()
                                 .debug_selector(|| "accounts:filter".into())
                                 .child(self.accounts_popover(cx)),
+                        )
+                        .flex_none(),
+                    )
+                    // 025 AC4: Tags multi-select — the accounts popover's
+                    // shape, narrowing the whole dashboard to rows
+                    // carrying any selected tag.
+                    .child(
+                        filter_tip(
+                            "filters:tags-tip",
+                            "Tags",
+                            div()
+                                .debug_selector(|| "filters:tags".into())
+                                .child(self.tags_popover(cx)),
                         )
                         .flex_none(),
                     )
@@ -419,7 +435,162 @@ impl DashboardState {
                         })
                         .into_any_element()
                 }
-            })
+            });
+        // 025 AC2: the row note/tag editor floats over the dock — the
+        // page gains a relative wrapper only while an editor is open,
+        // and the panel is its absolute child (overlay idiom, as the
+        // summary panel's scrollbar overlays), so the layout never moves.
+        match self.row_editor.clone() {
+            None => page.into_any_element(),
+            Some((txn, kind, input)) => v_flex()
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .relative()
+                .child(page)
+                .child(self.row_editor_panel(txn, kind, &input, cx))
+                .into_any_element(),
+        }
+    }
+    /// The row's note/tag editor (025 AC2): the *inline_form* (ui-conventions
+    /// *Forms*) floating top-centre over the dock, holding the editor's
+    /// input and a Cancel. The Tags editor also lists the row's current
+    /// tags as chips, each with a × that detaches it (`remove_row_tag`);
+    /// Enter in the input saves/adds (actions.rs). Built only while an
+    /// editor is open; its stable id keeps the input and buttons' state
+    /// across frames.
+    fn row_editor_panel(
+        &self,
+        txn: i64,
+        kind: RowEditorKind,
+        input: &Entity<InputState>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (border, radius, bg, muted) = {
+            let theme = cx.theme();
+            (
+                theme.border,
+                theme.radius,
+                theme.background,
+                theme.muted_foreground,
+            )
+        };
+        // The row's tags, read from the table at render time: each write's
+        // reload repaints the chip row.
+        let tags: Vec<String> = match kind {
+            RowEditorKind::Note => Vec::new(),
+            RowEditorKind::Tags => self
+                .table
+                .read(cx)
+                .delegate()
+                .rows
+                .iter()
+                .find(|r| r.id == txn)
+                .map(|r| r.tags.clone())
+                .unwrap_or_default(),
+        };
+        // 025 T4: tag autocomplete — while the Tags input holds text, the
+        // editor lists up to 8 existing tags whose name contains it
+        // (case-insensitive), excluding the tags already on the row. The
+        // `Change` subscription repaints the page as the user types, and
+        // the `tag_totals` mirror (refreshed on load) is read right here:
+        // no query at type time.
+        let query = match kind {
+            RowEditorKind::Note => String::new(),
+            RowEditorKind::Tags => input.read(cx).value().trim().to_lowercase(),
+        };
+        let suggestions: Vec<String> = if query.is_empty() {
+            Vec::new()
+        } else {
+            self.tag_totals
+                .iter()
+                .filter(|t| t.name.to_lowercase().contains(&query) && !tags.contains(&t.name))
+                .take(8)
+                .map(|t| t.name.clone())
+                .collect()
+        };
+        div()
+            .id("dashboard:row-editor")
+            .debug_selector(|| "dashboard:row-editor".into())
+            .absolute()
+            .top_4()
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                inline_form(cx).w(ROW_EDITOR_W).bg(bg).child(
+                    v_flex()
+                        .w_full()
+                        .gap_2()
+                        .child(field_label(
+                            muted,
+                            match kind {
+                                RowEditorKind::Note => "Note",
+                                RowEditorKind::Tags => "Tags",
+                            },
+                        ))
+                        .child(Input::new(input))
+                        .when(!tags.is_empty(), |v| {
+                            v.child(h_flex().gap_1().flex_wrap().children(
+                                tags.iter().cloned().map(|name| {
+                                    h_flex()
+                                        .gap_1()
+                                        .items_center()
+                                        .px_1()
+                                        .rounded(radius)
+                                        .border_1()
+                                        .border_color(border)
+                                        .text_xs()
+                                        .child(name.clone())
+                                        .child(
+                                            Button::new(format!("tag-remove-{txn}-{name}"))
+                                                .xsmall()
+                                                .ghost()
+                                                .icon(IconName::X)
+                                                .debug_selector({
+                                                    let name = name.clone();
+                                                    move || {
+                                                        format!("dashboard:tag-remove:{txn}:{name}")
+                                                    }
+                                                })
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.remove_row_tag(txn, name.clone(), cx);
+                                                })),
+                                        )
+                                }),
+                            ))
+                        })
+                        .when(!suggestions.is_empty(), |v| {
+                            v.child(v_flex().gap_1().children(suggestions.into_iter().map(
+                                |name| {
+                                    Button::new(format!("tag-suggest-{name}"))
+                                        .label(name.clone())
+                                        .xsmall()
+                                        .ghost()
+                                        .debug_selector({
+                                            let name = name.clone();
+                                            move || format!("dashboard:tag-suggest:{name}")
+                                        })
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.add_row_tag(txn, name.clone(), window, cx);
+                                        }))
+                                },
+                            )))
+                        })
+                        .child(
+                            h_flex().w_full().justify_end().child(
+                                Button::new("row-editor-cancel")
+                                    .label("Cancel")
+                                    .debug_selector(|| "dashboard:row-editor-cancel".into())
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.close_row_editor(cx);
+                                    })),
+                            ),
+                        ),
+                ),
+            )
             .into_any_element()
     }
     /// Which dashboard empty state applies (task 3.10, ui-conventions

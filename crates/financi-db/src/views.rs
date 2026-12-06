@@ -108,13 +108,18 @@ impl Default for TxSort {
 /// categories, hidden rows excluded.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ViewNarrow {
-    /// Case-insensitive substring matched against `description_raw` or
-    /// `merchant`; empty or `None` matches everything.
+    /// Case-insensitive substring matched against `description_raw`,
+    /// `merchant`, `note` and tag names (025 T2); a `#tag` token in the
+    /// term is an exact tag-name condition instead and is dropped from
+    /// the free text. Empty or `None` matches everything.
     pub search: Option<String>,
     /// Restrict to uncategorized rows (`category_id IS NULL`).
     pub uncategorized_only: bool,
     /// Include hidden rows; when false they are left out.
     pub show_hidden: bool,
+    /// 025 T2: keep only rows carrying at least one of these tag ids;
+    /// empty means no tag narrowing.
+    pub tags: Vec<i64>,
 }
 
 /// The dashboard table's query parameters beyond the shared [`ViewFilter`]
@@ -203,19 +208,61 @@ impl FilterSql {
         if narrow.uncategorized_only {
             fs.push_sql(" AND t.category_id IS NULL");
         }
+        // 025 T2: the Tags popover narrows to rows carrying any of the
+        // selected tags.
+        if !narrow.tags.is_empty() {
+            let marks: Vec<String> = narrow
+                .tags
+                .iter()
+                .map(|id| fs.push_arg(Box::new(*id)))
+                .collect();
+            fs.push_sql(
+                " AND EXISTS (SELECT 1 FROM transaction_tags tt \
+                  WHERE tt.transaction_id = t.id AND tt.tag_id IN (",
+            );
+            fs.push_sql(&marks.join(", "));
+            fs.push_sql("))");
+        }
         // Case-insensitive substring on the raw stored strings. Case folding is
         // ASCII-only: SQLite's `lower()` and Rust's `str::to_lowercase` are used
         // on the term, so non-ASCII letters (e.g. an accented "café") are matched
         // case-sensitively against the stored text. Good enough for v1; a
         // locale-aware fold would need an ICU-backed SQLite build.
+        // 025 T2: the free text also matches notes and tag names, and a `#tag`
+        // token is an exact (still ASCII case-insensitive) tag-name condition.
         if let Some(term) = narrow.search.as_ref().filter(|s| !s.is_empty()) {
-            let term = term.to_lowercase();
-            let a = fs.push_arg(Box::new(term.clone()));
-            let b = fs.push_arg(Box::new(term));
-            fs.push_sql(&format!(
-                " AND (instr(lower(t.description_raw), {a}) > 0 \
-                   OR instr(lower(COALESCE(t.merchant, '')), {b}) > 0)"
-            ));
+            let mut tag_terms: Vec<String> = Vec::new();
+            let mut words: Vec<&str> = Vec::new();
+            for tok in term.split_whitespace() {
+                match tok.strip_prefix('#') {
+                    Some(name) if !name.is_empty() => tag_terms.push(name.to_lowercase()),
+                    _ => words.push(tok),
+                }
+            }
+            for name in tag_terms {
+                let a = fs.push_arg(Box::new(name));
+                fs.push_sql(&format!(
+                    " AND EXISTS (SELECT 1 FROM transaction_tags tt \
+                       JOIN tags tg ON tg.id = tt.tag_id \
+                      WHERE tt.transaction_id = t.id AND lower(tg.name) = {a})"
+                ));
+            }
+            let free = words.join(" ").to_lowercase();
+            if !free.is_empty() {
+                let a = fs.push_arg(Box::new(free.clone()));
+                let b = fs.push_arg(Box::new(free.clone()));
+                let c = fs.push_arg(Box::new(free.clone()));
+                let d = fs.push_arg(Box::new(free));
+                fs.push_sql(&format!(
+                    " AND (instr(lower(t.description_raw), {a}) > 0 \
+                       OR instr(lower(COALESCE(t.merchant, '')), {b}) > 0 \
+                       OR instr(lower(COALESCE(t.note, '')), {c}) > 0 \
+                       OR EXISTS (SELECT 1 FROM transaction_tags tt \
+                                    JOIN tags tg ON tg.id = tt.tag_id \
+                                   WHERE tt.transaction_id = t.id \
+                                     AND instr(lower(tg.name), {d}) > 0))"
+                ));
+            }
         }
         if !narrow.show_hidden {
             fs.push_sql(" AND t.hidden = 0");
@@ -315,7 +362,11 @@ pub fn list_transactions_page(
                         WHERE f.transaction_id = t.id AND f.status = 'open'),
                 (SELECT f.detail FROM flags f
                   WHERE f.transaction_id = t.id AND f.status = 'open'
-                  ORDER BY f.id LIMIT 1)
+                  ORDER BY f.id LIMIT 1),
+                t.note,
+                (SELECT group_concat(tg.name, char(31))
+                   FROM transaction_tags tt JOIN tags tg ON tg.id = tt.tag_id
+                  WHERE tt.transaction_id = t.id)
            FROM transactions t
            CROSS JOIN accounts a ON a.id = t.account_id
            CROSS JOIN institutions i ON i.id = a.institution_id
@@ -353,12 +404,22 @@ pub fn list_transactions_page(
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Maps one row of the shared table `SELECT` — the thirteen columns starting
+/// Maps one row of the shared table `SELECT` — the fifteen columns starting
 /// `t.id, i.name || ' · ' || a.name, …` (the last two the AC8 flag probe:
-/// does the row have an open flag, and what is its reason) used by
-/// [`list_transactions_page`] and [`list_category_transactions`] — onto a
-/// [`TransactionRow`].
+/// does the row have an open flag, and what is its reason, then 025's note
+/// and the `char(31)`-joined tag names) used by [`list_transactions_page`]
+/// and [`list_category_transactions`] — onto a [`TransactionRow`].
 fn tx_row(r: &rusqlite::Row<'_>) -> std::result::Result<TransactionRow, rusqlite::Error> {
+    // Tag names come back `char(31)`-joined (a name can't hold it); sorted
+    // here so the order never depends on the SQLite build's GROUP_CONCAT.
+    let tags = r
+        .get::<_, Option<String>>(14)?
+        .map(|joined| {
+            let mut tags: Vec<String> = joined.split('\u{1f}').map(str::to_string).collect();
+            tags.sort_by_key(|t| t.to_lowercase());
+            tags
+        })
+        .unwrap_or_default();
     Ok(TransactionRow {
         id: r.get(0)?,
         account: r.get(1)?,
@@ -373,6 +434,8 @@ fn tx_row(r: &rusqlite::Row<'_>) -> std::result::Result<TransactionRow, rusqlite
         category_locked: r.get(10)?,
         has_open_flag: r.get(11)?,
         flag_detail: r.get(12)?,
+        note: r.get(13)?,
+        tags,
     })
 }
 
@@ -431,7 +494,11 @@ pub fn list_category_transactions(
                         WHERE f.transaction_id = t.id AND f.status = 'open'),
                 (SELECT f.detail FROM flags f
                   WHERE f.transaction_id = t.id AND f.status = 'open'
-                  ORDER BY f.id LIMIT 1)
+                  ORDER BY f.id LIMIT 1),
+                t.note,
+                (SELECT group_concat(tg.name, char(31))
+                   FROM transaction_tags tt JOIN tags tg ON tg.id = tt.tag_id
+                  WHERE tt.transaction_id = t.id)
            FROM transactions t
            CROSS JOIN accounts a ON a.id = t.account_id
            CROSS JOIN institutions i ON i.id = a.institution_id
@@ -2065,8 +2132,125 @@ mod tests {
             vec![store],
             "substring across words"
         );
+        // 025 T2: notes and tag names join the match; `#tag` is tag-only.
+        let noted = add_row(
+            &f.conn,
+            f.account_id,
+            f.import_id,
+            3,
+            "2026-10-04",
+            -400,
+            None,
+            "BOOK STORE",
+            None,
+        );
+        crate::tags::set_note(&f.conn, noted, Some("Birthday gift for Sam")).unwrap();
+        let tagged = add_row(
+            &f.conn,
+            f.account_id,
+            f.import_id,
+            4,
+            "2026-10-05",
+            -500,
+            None,
+            "FLOWER SHOP",
+            None,
+        );
+        crate::tags::add_tag(&f.conn, tagged, "Gift").unwrap();
+        assert_eq!(search("birthday"), vec![noted], "matches the note");
+        assert_eq!(
+            search("gift"),
+            vec![tagged, noted],
+            "matches tag names and notes, newest first"
+        );
+        assert_eq!(
+            search("#gift"),
+            vec![tagged],
+            "a #tag term matches tag names exactly, case-insensitive"
+        );
+        assert_eq!(search("#GIFT"), vec![tagged], "case-insensitive");
+        assert_eq!(
+            search("#gift shop"),
+            vec![tagged],
+            "a #tag term combines with the free text"
+        );
+        assert_eq!(
+            search("#cafe"),
+            Vec::<i64>::new(),
+            "a #tag term never matches descriptions"
+        );
         let all = table_ids(&f.conn, &TxTableFilter::default());
-        assert_eq!(all.len(), 3, "no search term matches everything");
+        assert_eq!(all.len(), 5, "no search term matches everything");
+    }
+
+    /// 025 T2: [`ViewNarrow::tags`] keeps rows carrying any selected tag.
+    #[test]
+    fn tags_narrow_to_rows_carrying_any_selected_tag() {
+        let f = fixture();
+        let plain = add_row(
+            &f.conn,
+            f.account_id,
+            f.import_id,
+            0,
+            "2026-10-01",
+            -100,
+            None,
+            "plain",
+            None,
+        );
+        let gifty = add_row(
+            &f.conn,
+            f.account_id,
+            f.import_id,
+            1,
+            "2026-10-02",
+            -200,
+            None,
+            "gifty",
+            None,
+        );
+        let trip = add_row(
+            &f.conn,
+            f.account_id,
+            f.import_id,
+            2,
+            "2026-10-03",
+            -300,
+            None,
+            "trip",
+            None,
+        );
+        let both = add_row(
+            &f.conn,
+            f.account_id,
+            f.import_id,
+            3,
+            "2026-10-04",
+            -400,
+            None,
+            "both",
+            None,
+        );
+        let gift = crate::tags::add_tag(&f.conn, gifty, "gift").unwrap();
+        let travel = crate::tags::add_tag(&f.conn, trip, "trip").unwrap();
+        crate::tags::add_tag(&f.conn, both, "gift").unwrap();
+        let _ = plain;
+        let with_tags = |tag_ids: Vec<i64>| {
+            table_ids(
+                &f.conn,
+                &TxTableFilter {
+                    narrow: ViewNarrow {
+                        tags: tag_ids,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+        };
+        assert_eq!(with_tags(vec![gift]), vec![both, gifty]);
+        assert_eq!(with_tags(vec![travel]), vec![trip]);
+        assert_eq!(with_tags(vec![gift, travel]), vec![both, trip, gifty]);
+        assert_eq!(with_tags(Vec::new()).len(), 4, "empty means no narrowing");
     }
 
     #[test]

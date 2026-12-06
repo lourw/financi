@@ -58,7 +58,8 @@ pub(super) const FILTER_DATE_RANGE_W: Pixels = px(170.);
 // item that takes the slack). 3.101: 80 px — the row gained the layout
 // Reset button at the right end, and the search floor is again where the
 // ~20 px come from (measured: the button overflowed by 18 px at 1200).
-pub(super) const FILTER_SEARCH_MIN_W: Pixels = px(80.);
+// 025 T2: 40 px — the row gained the icon-only Tags popover trigger.
+pub(super) const FILTER_SEARCH_MIN_W: Pixels = px(40.);
 /// The custom range's From/To pickers: 140 px when there is room, shrinking
 /// first, down to [`FILTER_DATE_MIN_W`], when the window is at its minimum
 /// and the rest of the row must still fit on the page (3.25, 3.35).
@@ -234,6 +235,69 @@ impl DashboardState {
                             })),
                     )
                     .child(bar)
+            })
+    }
+    /// Trigger label of the Tags dropdown (025 AC4): "Tags" while nothing
+    /// is selected, otherwise how many tags are.
+    pub(super) fn tags_label(&self) -> String {
+        match self.filter.tags.len() {
+            0 => "Tags".to_string(),
+            1 => "1 tag".to_string(),
+            n => format!("{n} tags"),
+        }
+    }
+    /// Tags filter popover (025 AC4), the accounts popover's shape: one
+    /// [`Checkbox`] per tag in use — none selected means every row, else
+    /// the whole dashboard narrows to rows carrying any selected tag —
+    /// plus the "Show tag totals" checkbox that groups the Summary by
+    /// tag. Right-anchored like Options so it opens inside the page.
+    pub(super) fn tags_popover(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let shell = cx.entity();
+        let tags: Vec<(i64, String)> = self
+            .tag_totals
+            .iter()
+            .map(|t| (t.id, t.name.clone()))
+            .collect();
+        let selected = self.filter.tags.clone();
+        let totals = self.filter.show_tag_totals;
+        Popover::new("tags-filter")
+            .anchor(Anchor::TopRight)
+            .trigger(
+                // Icon-only — the row is full at 1200 px (ui-conventions:
+                // the tooltip names it). The selector carries the label
+                // ("Tags", "2 tags") so tests can pin the state.
+                Button::new("tags-filter-trigger")
+                    .icon(IconName::Tags)
+                    .debug_selector(|| format!("filters:tags-btn:{}", self.tags_label())),
+            )
+            .content(move |_, _, _| {
+                let s0 = shell.clone();
+                v_flex()
+                    .id("tags:filter-list")
+                    .debug_selector(|| "filters:tags-list".into())
+                    .gap_1()
+                    .max_h(px(240.))
+                    .overflow_y_scroll()
+                    .child(
+                        filter_checkbox("show-tag-totals", totals)
+                            .label("Show tag totals")
+                            .on_click(move |on: &bool, window, cx| {
+                                s0.update(cx, |this, cx| {
+                                    this.set_show_tag_totals(*on, window, cx);
+                                });
+                            }),
+                    )
+                    .children(tags.iter().map(|(id, name)| {
+                        let id = *id;
+                        let shell = shell.clone();
+                        filter_checkbox(format!("tag-{id}"), selected.contains(&id))
+                            .label(name.clone())
+                            .on_click(move |on: &bool, window, cx| {
+                                shell.update(cx, |this, cx| {
+                                    this.set_tag_checked(id, *on, window, cx);
+                                });
+                            })
+                    }))
             })
     }
     /// Options popover (3.35): the three filter toggles that used to sit in

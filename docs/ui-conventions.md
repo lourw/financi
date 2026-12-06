@@ -218,6 +218,20 @@ Pages compose these; don't restyle them per page. They live in
   Show rule opens the Rules page on the deciding rule; with none it is
   disabled with the reason ("Set by hand", "Card payment (built in)", "No
   rule matches"). Lists that manage their rows use `row_action_button`s.
+- Notes and tags (025): a row with a note paints a `sticky-note` icon
+  beside its flag/link icons (tooltip = the note), and its tag names show
+  as small outline chips after the merchant. The row menu's *Edit note…*
+  and *Tags…* open the row editor — an `inline_form` floating top-centre
+  over the dock: Enter saves the note or adds the tag, × on a chip
+  removes it, and the Tags input autocompletes up to 8 existing tags
+  whose names contain the typed text (case-insensitive, excluding the
+  row's own); a click on a suggestion adds it.
+- The transactions table's CSV export (*File ▸ Export table as CSV…*
+  and the Transactions panel's download button, 004) writes columns
+  Date, Account, Merchant, Category, Subcategory, Amount, Description,
+  Note and Tags (025): the row's note, then its tag names in
+  case-insensitive order joined with `"; "`; rows with neither leave
+  the cells empty.
 
 ### Destructive actions
 

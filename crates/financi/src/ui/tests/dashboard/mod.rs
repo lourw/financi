@@ -209,6 +209,46 @@ fn seed_table_filter_rows(conn: &financi_db::rusqlite::Connection) {
     financi_db::set_hidden(conn, hidden, true).unwrap();
 }
 
+/// 025 T2: the notes-and-tags rows for the search and Tags-filter tests:
+/// a cafe row with note "birthday dinner", a grocery row tagged "gift",
+/// and a plain payroll row.
+fn seed_notes_and_tags(conn: &financi_db::rusqlite::Connection) {
+    let acct = create_account(conn, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+    conn.execute(
+        "INSERT INTO imports (account_id, parser_id, file_name, imported_at, header_raw,
+                              encoding, has_bom, line_ending, trailing_newline, row_count)
+         VALUES (?1, 'amex', 'seed.csv', '2026-11-01', X'00', 'utf-8', 0, 'lf', 0, 0)",
+        [acct],
+    )
+    .unwrap();
+    let import = conn.last_insert_rowid();
+    let mut line = 0i64;
+    let mut txn = |description: &str, cents: i64| -> i64 {
+        conn.execute(
+            "INSERT INTO transactions (account_id, import_id, source_line, raw_bytes,
+                                       row_hash, posted_date, amount_cents,
+                                       description_raw, merchant, category_id)
+             VALUES (?1, ?2, ?3, X'00', ?4, '2026-11-05', ?5, ?6, NULL, NULL)",
+            (
+                acct,
+                import,
+                line,
+                format!("hash-{line}"),
+                cents,
+                description,
+            ),
+        )
+        .unwrap();
+        line += 1;
+        conn.last_insert_rowid()
+    };
+    let cafe = txn("CORNER CAFE", -500);
+    financi_db::set_note(conn, cafe, Some("birthday dinner")).unwrap();
+    let store = txn("GROCER STORE", -1200);
+    financi_db::add_tag(conn, store, "gift").unwrap();
+    let _payroll = txn("PAYROLL DEPOSIT", 3000);
+}
+
 fn set_uncategorized_only(
     cx: &mut TestAppContext,
     handle: AnyWindowHandle,

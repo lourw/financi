@@ -38,6 +38,86 @@ fn search_filters_the_table_rows(cx: &mut TestAppContext) {
     });
 }
 
+/// 025 AC3: the free-text search also matches notes and tag names, and
+/// a `#tag` term is tag-only and case-insensitive.
+#[gpui::test]
+fn search_matches_notes_and_tag_names(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_notes_and_tags);
+    wait_until(cx, "three visible rows", |cx| {
+        dash(cx, &shell).read(cx).row_count == 3
+    });
+    let search = |term: &str, cx: &mut TestAppContext| {
+        with_window(cx, handle, |window, cx| {
+            dash(cx, &shell).update(cx, |d, cx| d.apply_search(term, window, cx));
+        });
+    };
+    search("birthday", cx);
+    wait_until(cx, "note match", |cx| {
+        let rows = table_rows(&shell, cx);
+        dash(cx, &shell).read(cx).row_count == 1 && rows[0].description == "CORNER CAFE"
+    });
+    search("gift", cx);
+    wait_until(cx, "tag-name match", |cx| {
+        let rows = table_rows(&shell, cx);
+        dash(cx, &shell).read(cx).row_count == 1 && rows[0].description == "GROCER STORE"
+    });
+    search("#GIFT", cx);
+    wait_until(cx, "#tag match, case-insensitive", |cx| {
+        let d = dash(cx, &shell).read(cx);
+        d.filter.search == "#GIFT" && d.row_count == 1
+    });
+    search("#cafe", cx);
+    wait_until(cx, "#tag never matches descriptions", |cx| {
+        dash(cx, &shell).read(cx).row_count == 0
+    });
+}
+
+/// 025 AC4: the Tags popover narrows the whole dashboard to rows
+/// carrying any selected tag, and "Show tag totals" gives the Summary
+/// one row per tag.
+#[gpui::test]
+fn tags_filter_narrows_and_tag_totals_group_the_summary(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_notes_and_tags);
+    wait_until(cx, "three visible rows", |cx| {
+        dash(cx, &shell).read(cx).row_count == 3
+    });
+    // The launch load mirrors the tag list into the popover's state.
+    let gift = cx.update(|cx| {
+        dash(cx, &shell)
+            .read(cx)
+            .tag_totals
+            .iter()
+            .find(|t| t.name == "gift")
+            .expect("the seeded tag")
+            .id
+    });
+    with_window(cx, handle, |window, cx| {
+        dash(cx, &shell).update(cx, |d, cx| d.set_tag_checked(gift, true, window, cx));
+    });
+    wait_until(cx, "only the tagged row", |cx| {
+        let rows = table_rows(&shell, cx);
+        rows.len() == 1 && rows[0].description == "GROCER STORE"
+    });
+    with_window(cx, handle, |window, cx| {
+        dash(cx, &shell).update(cx, |d, cx| d.set_show_tag_totals(true, window, cx));
+    });
+    wait_idle(cx, &shell);
+    cx.update(|cx| {
+        let d = dash(cx, &shell).read(cx);
+        let rows = d.tag_summary_rows();
+        assert_eq!(rows.len(), 1, "one row for the selected tag");
+        assert_eq!(rows[0].name, "gift");
+        assert_eq!(rows[0].total_cents, -1200);
+    });
+    // Unchecking brings every row back; the totals then list every tag.
+    with_window(cx, handle, |window, cx| {
+        dash(cx, &shell).update(cx, |d, cx| d.set_tag_checked(gift, false, window, cx));
+    });
+    wait_until(cx, "all rows back", |cx| {
+        dash(cx, &shell).read(cx).row_count == 3
+    });
+}
+
 /// 3.56: a filter change runs the dashboard's one load and nothing
 /// else — the QueryLog shows exactly its two queries, none of the other
 /// pages', and exactly one worker job is accepted.

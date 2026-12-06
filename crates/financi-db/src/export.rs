@@ -33,7 +33,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::{SecondsFormat, Utc};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, limits::Limit, params_from_iter};
+
+/// Ceiling on the ids bound per query in [`notes_and_tags`], well under
+/// SQLite's default `SQLITE_LIMIT_VARIABLE_NUMBER` (32 766).
+const MAX_IDS_PER_NOTE_TAG_QUERY: i32 = 1_000;
 use sha2::{Digest, Sha256};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -691,7 +695,9 @@ fn invalid_export(path: &Path, reason: impl Into<String>) -> DbError {
 /// the same order as [`list_transactions_filtered`] for the same
 /// arguments — `narrow` overrides [`TxTableFilter::narrow`] the way the
 /// dashboard's current narrowing always wins — with columns Date,
-/// Account, Merchant, Category, Subcategory, Amount and Description.
+/// Account, Merchant, Category, Subcategory, Amount, Description, Note
+/// and Tags (025: the row's note, then its tag names in order joined
+/// with `"; "`).
 /// Amounts are signed decimal units (`1234.56`); fields containing a
 /// comma, a quote or a newline are quoted with doubled quotes. Hidden
 /// rows appear only with [`ViewNarrow::show_hidden`], and Category holds
@@ -712,7 +718,9 @@ pub fn export_filtered_csv(
     };
     let rows = list_transactions_filtered(conn, filter, &table)?;
     let names = category_names(conn)?;
-    let mut csv = String::from("Date,Account,Merchant,Category,Subcategory,Amount,Description\n");
+    let (notes, tags) = notes_and_tags(conn, &rows.iter().map(|r| r.id).collect::<Vec<_>>())?;
+    let mut csv =
+        String::from("Date,Account,Merchant,Category,Subcategory,Amount,Description,Note,Tags\n");
     for row in &rows {
         let (category, subcategory) = row
             .category_id
@@ -734,10 +742,73 @@ pub fn export_filtered_csv(
         }
         csv.push_str(&format!(",{},", amount_text(row.amount_cents)));
         csv.push_str(&csv_field(&row.description));
+        let empty = String::new();
+        for value in [
+            notes.get(&row.id).unwrap_or(&empty),
+            tags.get(&row.id).unwrap_or(&empty),
+        ] {
+            csv.push(',');
+            csv.push_str(&csv_field(value));
+        }
         csv.push('\n');
     }
     write_atomic(path, csv.as_bytes())?;
     Ok(rows.len())
+}
+
+/// The `Note` and `Tags` cell text per transaction id: the raw stored
+/// note, and the tag names in case-insensitive order joined with `"; "`.
+/// Rows without a note or without tags are absent from the maps.
+///
+/// Ids are looked up in batches: SQLite caps the bound variables of one
+/// statement (`SQLITE_LIMIT_VARIABLE_NUMBER`, 32 766 by default), so one
+/// `IN (…)` list holding a large export's every id (the 100k-row scale
+/// fixture, "All time") would fail to prepare. The connection's own cap
+/// is honored when it sits below [`MAX_IDS_PER_NOTE_TAG_QUERY`].
+fn notes_and_tags(
+    conn: &Connection,
+    ids: &[i64],
+) -> Result<(HashMap<i64, String>, HashMap<i64, String>)> {
+    let mut notes: HashMap<i64, String> = HashMap::new();
+    let mut tags: HashMap<i64, String> = HashMap::new();
+    if ids.is_empty() {
+        return Ok((notes, tags));
+    }
+    let per_query = conn
+        .limit(Limit::SQLITE_LIMIT_VARIABLE_NUMBER)?
+        .clamp(1, MAX_IDS_PER_NOTE_TAG_QUERY) as usize;
+    for chunk in ids.chunks(per_query) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT id, note FROM transactions WHERE id IN ({marks}) AND note IS NOT NULL"
+            ))?;
+            let found = stmt.query_map(params_from_iter(chunk.iter()), |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for row in found {
+                let (id, note) = row?;
+                notes.insert(id, note);
+            }
+        }
+        {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT tt.transaction_id, tg.name FROM transaction_tags tt \
+                 JOIN tags tg ON tg.id = tt.tag_id \
+                 WHERE tt.transaction_id IN ({marks}) ORDER BY tg.name COLLATE NOCASE"
+            ))?;
+            let found = stmt.query_map(params_from_iter(chunk.iter()), |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for row in found {
+                let (id, name) = row?;
+                tags.entry(id)
+                    .and_modify(|s| s.push_str(&format!("; {name}")))
+                    .or_insert(name);
+            }
+        }
+    }
+    Ok((notes, tags))
 }
 
 /// `(parent name, child name)` per category id: a child's parent's name

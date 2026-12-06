@@ -261,10 +261,74 @@ impl DashboardState {
     /// month, and clicking the same cell again clears it (ui-conventions,
     /// *Interaction*). Amounts are positive spend; `Net` is the one signed
     /// row, `danger` when negative; `Income` reads as money in (`success`).
+    /// 025 AC4: the tag rows the Summary shows while "Show tag totals"
+    /// is on — with tags selected, just those; otherwise every tag in
+    /// use, in tag-name order as the query returns them.
+    pub(in crate::ui) fn tag_summary_rows(&self) -> Vec<&TagTotal> {
+        self.tag_totals
+            .iter()
+            .filter(|t| self.filter.tags.is_empty() || self.filter.tags.contains(&t.id))
+            .collect()
+    }
+
+    /// 025 AC4: the Summary's tag grouping — one row per tag with its
+    /// count and amount, in place of the month grid while "Show tag
+    /// totals" is on.
+    fn summary_tag_totals_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let rows = self.tag_summary_rows();
+        if rows.is_empty() {
+            return v_flex()
+                .size_full()
+                .min_w_0()
+                .p_4()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(muted)
+                        .child("No tagged rows in this range"),
+                )
+                .into_any_element();
+        }
+        v_flex()
+            .id("tags:totals-list")
+            .debug_selector(|| "summary:tag-totals".into())
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p_2()
+            .gap_1()
+            .children(rows.iter().enumerate().map(|(ix, t)| {
+                div()
+                    .id(SharedString::from(format!("tag-total-{}", t.id)))
+                    .debug_selector(move || format!("summary:tag-row-{ix}"))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_2()
+                    .py_0p5()
+                    .child(div().text_sm().child(t.name.clone()))
+                    .child(div().text_sm().text_color(muted).child(format!(
+                        "{} · {}",
+                        t.count,
+                        flow::money(t.total_cents)
+                    )))
+            }))
+            .into_any_element()
+    }
+
     pub(in crate::ui) fn summary_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
         // 3.102: the cell counter counts this frame's builds.
         #[cfg(test)]
         SUMMARY_CELLS_BUILT.with(|c| c.set(0));
+        // 025 AC4: "Show tag totals" swaps the month grid for one row
+        // per tag.
+        if self.filter.show_tag_totals {
+            return self.summary_tag_totals_panel(cx);
+        }
         // 3.85: palette indices from the Catalog (see `chart_panel`).
         let (border, muted, list_active, list_hover, danger, success, radius, colors, palette) = {
             let theme = cx.theme();

@@ -1,0 +1,291 @@
+{
+  "version": 1,
+  "id": 25,
+  "slug": "add-notes-and-tags-to-transactions",
+  "title": "Add notes and tags to transactions",
+  "kind": "feat",
+  "scope": "transactions",
+  "priority": 3,
+  "status": "merged",
+  "park_reason": "",
+  "base": "c780b1cb56d38eefd1f43c9168a65ab11313a9df",
+  "created": 1795850775.8962233,
+  "updated": 1796537695.6110806,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Notes and tags schema and API",
+      "covers": "AC1,AC5",
+      "deps": "",
+      "status": "verified",
+      "sha": "19811408500ae6cc13c89cb59f7bb8a69e6e54e0",
+      "note": "Chunked notes_and_tags id lookups under the SQLite variable limit; fast deterministic regression test (set_limit 16, 60 rows) verified red-then-green; gate PASS.",
+      "fixes": 2
+    },
+    {
+      "n": 2,
+      "title": "Search and filter by notes and tags",
+      "covers": "AC3,AC4",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "ddf97c20d6deec9de14bf76bdefb35adc60d6283",
+      "note": "Continued the interrupted attempt; search matches notes/tags with `#tag` filter and Tags popover + Summary tag totals work; gate PASS (fmt, clippy, tests).",
+      "fixes": 2
+    },
+    {
+      "n": 3,
+      "title": "Edit notes and tags from the table",
+      "covers": "AC2,AC5",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "5d28c4910d1ee99042152e331116dc8ca92ff745",
+      "note": "Row editor panel mounted over the dock; edit_note_from_row_menu and add_and_remove_tag_chip green; gate PASS (format, lint, test).",
+      "fixes": 0
+    },
+    {
+      "n": 4,
+      "title": "Tag autocomplete in the row editor; document notes/tags UI",
+      "covers": "AC2,AC5",
+      "deps": "T3",
+      "status": "verified",
+      "sha": "26dac8b6f78431cb4b0f55870ba5a52468e4e2c7",
+      "note": "Tag autocomplete (≤8 case-insensitive matches from tag_totals, minus the row's own, click adds) + regression test + ui-conventions bullet; gate PASS.",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 21,
+    "cost_usd": 0,
+    "secs": 19645.207709816,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1795850775.8977842,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1795850775.9503176,
+      "kind": "doc",
+      "msg": "imported plan (3 tasks)"
+    },
+    {
+      "ts": 1795850775.9534857,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1796518047.9136386,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1796520055.8206067,
+      "task": 1,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796520342.9272547,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796520347.6986666,
+      "task": 1,
+      "kind": "commit",
+      "msg": "5dbbf79b 8 files changed, 649 insertions(+), 10 deletions(-)"
+    },
+    {
+      "ts": 1796520739.5824182,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796520746.0271168,
+      "task": 1,
+      "kind": "task",
+      "msg": "failed: export_filtered_csv's unbounded IN-list (export.rs:767) breaks table CSV export above ~32,766 rows; chunk the id batches or fold notes/tags into the filtered query"
+    },
+    {
+      "ts": 1796521498.211507,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796521504.330774,
+      "task": 1,
+      "kind": "commit",
+      "msg": "19811408 3 files changed, 100 insertions(+), 29 deletions(-)"
+    },
+    {
+      "ts": 1796521774.2595243,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796521781.0960712,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796522075.7722034,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796524505.7554533,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796524509.4481483,
+      "task": 2,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796524968.5819182,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796524974.174506,
+      "task": 2,
+      "kind": "commit",
+      "msg": "ddf97c20 11 files changed, 517 insertions(+), 17 deletions(-)"
+    },
+    {
+      "ts": 1796525704.5732038,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796525710.8685064,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796525927.7306767,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796529380.541948,
+      "task": 3,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796531471.3731234,
+      "task": 3,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796533427.1545548,
+      "task": 3,
+      "kind": "task",
+      "msg": "blocked: still failing after 2 fix rounds: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1796533920.9997933,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1796533936.6977758,
+      "task": 4,
+      "kind": "task",
+      "msg": "added: Tag autocomplete in the row editor; document notes/tags UI"
+    },
+    {
+      "ts": 1796533939.5081336,
+      "task": 3,
+      "kind": "task",
+      "msg": "todo: rescoped: rest of the task is uncommitted in the worktree; only the actions.rs:815 compile fix + render.rs editor panel remain"
+    },
+    {
+      "ts": 1796533962.9333265,
+      "kind": "item",
+      "msg": "rescoped: T3 was one oversized task (~510 lines vs budget) that died before its final piece; split the remainder into a small finish-the-panel task (one compile error + render.rs mount, both tests green) plus an autocomplete-and-docs task."
+    },
+    {
+      "ts": 1796535491.8623514,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796535498.473152,
+      "task": 3,
+      "kind": "commit",
+      "msg": "5d28c491 10 files changed, 622 insertions(+), 26 deletions(-)"
+    },
+    {
+      "ts": 1796535903.8089938,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796535908.2782109,
+      "task": 3,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796537222.9526608,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1796537229.1310496,
+      "task": 4,
+      "kind": "commit",
+      "msg": "26dac8b6 3 files changed, 119 insertions(+)"
+    },
+    {
+      "ts": 1796537546.488127,
+      "task": 4,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1796537557.0457559,
+      "task": 4,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1796537557.0483556,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1796537681.151459,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1796537695.6122978,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

@@ -8,3 +8,4 @@
 - Views and seeded tests must not read the wall clock directly: route "today" through a pinable function (e.g. `DashboardState::today()`) so date-relative fixtures can't rot or time out.
 - Never run `#[ignore]`d scale perf tests to verify a task (the gate never runs them): verify them structurally — correct seed config, both lists wheel, `report(.., FRAME)` — and leave execution to the documented release command.
 - Whole-page perf/layout rewrites ran out of budget mid-task three times (017 T3, 020 T1, 021 T3): plan such work so each task touches one page/module plus its tests, small enough for one attempt to finish green.
+- When binding a list of transaction ids to a query, chunk the binds (e.g. 500/query): SQLite's variable limit is hit at 100k-row scale, and the failure only shows up in tests.

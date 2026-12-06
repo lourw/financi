@@ -27,20 +27,38 @@ pub(in crate::ui) struct TxRowCells {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RowMenuItem {
     ChangeCategory,
+    /// 025 AC2: opens the row's note editor.
+    EditNote,
+    /// 025 AC2: opens the row's tag editor.
+    Tags,
     Hide,
     Unhide,
     Unpair,
 }
 
+/// Which row editor (025 AC2) the menu opens: *Edit note…* or *Tags…*.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RowEditorKind {
+    Note,
+    Tags,
+}
+
+/// Called from the *Edit note…* / *Tags…* menu item (025 AC2) with the
+/// row's id and the editor to open.
+pub(crate) type RowEditorFn = Rc<dyn Fn(i64, RowEditorKind, &mut Window, &mut App)>;
+
 /// The context-menu entries for a row, as a pure function of its state so the
 /// gating rule is testable without a window: *Change category…* always, then
-/// *Unhide* for a hidden row and *Hide* otherwise (a row can only move in one
-/// direction), then *Unpair* only for a row the pairing engine linked to a
-/// partner (4.2). Hidden rows only reach the menu once the "show hidden"
-/// toggle (3.4) puts them back in the table.
+/// *Edit note…* and *Tags…* (025 AC2), then *Unhide* for a hidden row and
+/// *Hide* otherwise (a row can only move in one direction), then *Unpair*
+/// only for a row the pairing engine linked to a partner (4.2). Hidden rows
+/// only reach the menu once the "show hidden" toggle (3.4) puts them back in
+/// the table.
 pub fn row_menu_items(row: &TransactionRow) -> Vec<RowMenuItem> {
     let mut items = vec![
         RowMenuItem::ChangeCategory,
+        RowMenuItem::EditNote,
+        RowMenuItem::Tags,
         if row.hidden {
             RowMenuItem::Unhide
         } else {
@@ -165,6 +183,9 @@ pub struct TxTable {
     pub(in crate::ui) on_unpair: UnpairFn,
     /// Called with the deciding rule's id from the *Show rule* menu item (3.29).
     pub(in crate::ui) on_show_rule: ShowRuleFn,
+    /// Called with a row's id and editor kind from the *Edit note…* /
+    /// *Tags…* menu items (025 AC2).
+    pub(in crate::ui) on_row_editor: RowEditorFn,
     /// Called with the new ordering when a header's sort icon is clicked;
     /// the shell re-queries and refreshes.
     pub(in crate::ui) on_sort: SortFn,
@@ -338,6 +359,20 @@ impl TableDelegate for TxTable {
                         }
                     }
                 }
+                RowMenuItem::EditNote => {
+                    let on_editor = self.on_row_editor.clone();
+                    menu.item(
+                        PopupMenuItem::new("Edit note…").on_click(move |_, window, cx| {
+                            on_editor(txn, RowEditorKind::Note, window, cx)
+                        }),
+                    )
+                }
+                RowMenuItem::Tags => {
+                    let on_editor = self.on_row_editor.clone();
+                    menu.item(PopupMenuItem::new("Tags…").on_click(move |_, window, cx| {
+                        on_editor(txn, RowEditorKind::Tags, window, cx)
+                    }))
+                }
                 RowMenuItem::Hide => {
                     let on_hide = self.on_set_hidden.clone();
                     menu.item(
@@ -417,8 +452,15 @@ impl TableDelegate for TxTable {
         // tooltip is the flag's reason; the colour (hidden / income)
         // carries over to the icons (4.2). The `.svg` name rides as a
         // second literal so the selector walk (ui/tests/mod.rs) sees only
-        // the `dashboard:row-flag:{txn}:{}` pattern.
-        if col_ix == 2 && (row.transfer_pair_id.is_some() || row.has_open_flag) {
+        // the `dashboard:row-flag:{txn}:{}` pattern. 025 AC2 adds the note
+        // icon (tooltip: the note) beside the flag and the row's tags as
+        // small chips after the merchant.
+        if col_ix == 2
+            && (row.transfer_pair_id.is_some()
+                || row.has_open_flag
+                || row.note.is_some()
+                || !row.tags.is_empty())
+        {
             let txn = row.id;
             let cell = h_flex().gap_1().items_center();
             let cell = if row.has_open_flag {
@@ -439,12 +481,51 @@ impl TableDelegate for TxTable {
             } else {
                 cell
             };
+            let cell = if let Some(note) = &row.note {
+                cell.child(
+                    div()
+                        .id(SharedString::from(format!("note-{txn}")))
+                        .debug_selector(move || {
+                            format!("dashboard:row-note:{txn}:{}", "icons/sticky-note.svg")
+                        })
+                        .tooltip({
+                            let note = note.clone();
+                            move |window, cx| {
+                                let note = note.clone();
+                                Tooltip::element(move |_, _| div().child(note.clone()))
+                                    .build(window, cx)
+                            }
+                        })
+                        .child(IconName::NotebookText),
+                )
+            } else {
+                cell
+            };
             let cell = if row.transfer_pair_id.is_some() {
                 cell.child(IconName::Link)
             } else {
                 cell
             };
             let cell = cell.child(self.text(row_ix, col_ix));
+            // Tag chips (025 AC2): small outlined names after the merchant,
+            // `text_xs` on the row's own colour.
+            let (border, radius) = (theme.border, theme.radius);
+            let cell = row.tags.iter().fold(cell, |cell, name| {
+                cell.child(
+                    div()
+                        .flex_none()
+                        .px_1()
+                        .rounded(radius)
+                        .border_1()
+                        .border_color(border)
+                        .text_xs()
+                        .debug_selector({
+                            let name = name.clone();
+                            move || format!("dashboard:row-tag:{txn}:{name}")
+                        })
+                        .child(name.clone()),
+                )
+            });
             match color {
                 Some(color) => cell.text_color(color).into_any_element(),
                 None => cell.into_any_element(),

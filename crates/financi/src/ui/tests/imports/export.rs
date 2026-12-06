@@ -102,7 +102,9 @@ fn export_table_writes_shown_rows(cx: &mut TestAppContext) {
     });
     let written = std::fs::read_to_string(&csv).expect("the CSV was written");
     assert!(
-        written.starts_with("Date,Account,Merchant,Category,Subcategory,Amount,Description\n"),
+        written.starts_with(
+            "Date,Account,Merchant,Category,Subcategory,Amount,Description,Note,Tags\n"
+        ),
         "the shared export header"
     );
     assert_eq!(written.lines().count(), 68, "header + the 67 shown rows");

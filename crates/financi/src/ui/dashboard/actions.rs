@@ -315,6 +315,46 @@ impl DashboardState {
         self.reload(cx);
     }
 
+    /// 025 T2: check or uncheck one tag in the Tags popover; the whole
+    /// dashboard narrows to rows carrying any of the selected tags.
+    pub(in crate::ui) fn set_tag_checked(
+        &mut self,
+        id: i64,
+        on: bool,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if on {
+            if !self.filter.tags.contains(&id) {
+                self.filter.tags.push(id);
+            }
+        } else {
+            self.filter.tags.retain(|x| *x != id);
+        }
+        // 3.65: the checkbox repaints with this click, not when the
+        // answer comes back.
+        self.changed(DashboardChanges::FILTER, cx);
+        self.reload(cx);
+    }
+
+    /// 025 T2: "Show tag totals" — the Summary groups by tag, one row per
+    /// tag, in place of the month grid. Like "vs last year" it narrows
+    /// nothing and persists nowhere; the reload re-runs the one trip,
+    /// which adds the tag-totals query while the option is on.
+    pub(in crate::ui) fn set_show_tag_totals(
+        &mut self,
+        on: bool,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if on == self.filter.show_tag_totals {
+            return;
+        }
+        self.filter.show_tag_totals = on;
+        self.changed(DashboardChanges::FILTER, cx);
+        self.reload(cx);
+    }
+
     /// A header sort icon was clicked: adopt the new ordering and re-query.
     /// This runs through `on_sort` from inside the table's own update, so it
     /// must not touch the table entity again (that would double-lease and
@@ -701,5 +741,184 @@ impl DashboardState {
             DashboardChanges::SELECTION.union(DashboardChanges::DATA),
             cx,
         );
+    }
+}
+
+impl DashboardState {
+    // -- Row note/tag editors (025 AC2) -------------------------------------
+
+    /// Open the row's note or tag editor from its row menu: a bordered
+    /// [`inline_form`](crate::ui::widgets::inline_form) floating over the
+    /// dock (ui-conventions *Transactions table*). The input opens with
+    /// the row's note (Note) or empty (Tags); Enter saves or adds and
+    /// Cancel closes.
+    pub(in crate::ui) fn open_row_editor(
+        &mut self,
+        transaction_id: i64,
+        kind: RowEditorKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // 5.3 review fix: no row writes while an export/restore is in
+        // flight — the row id may name a different transaction after it.
+        if self.writes_blocked.get() {
+            return;
+        }
+        let note = match kind {
+            RowEditorKind::Note => self
+                .table
+                .read(cx)
+                .delegate()
+                .rows
+                .iter()
+                .find(|r| r.id == transaction_id)
+                .and_then(|r| r.note.clone()),
+            RowEditorKind::Tags => None,
+        };
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(match kind {
+                RowEditorKind::Note => "Note",
+                RowEditorKind::Tags => "Type a tag, Enter adds",
+            })
+        });
+        if let Some(note) = note {
+            input.update(cx, |i, cx| i.set_value(note, window, cx));
+        }
+        // Enter saves (Note) or adds (Tags); typing refreshes the tag
+        // suggestions. The subscription rides the editor — replaced on
+        // reopen, dropped on close.
+        self._row_editor_sub = Some(cx.subscribe_in(
+            &input,
+            window,
+            |this, input, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { .. } => {
+                    let Some((txn, kind, _)) = this.row_editor.clone() else {
+                        return;
+                    };
+                    let value = input.read(cx).value().trim().to_string();
+                    match kind {
+                        RowEditorKind::Note => this.save_row_note(txn, value, cx),
+                        RowEditorKind::Tags => this.add_row_tag(txn, value, window, cx),
+                    }
+                }
+                InputEvent::Change => {
+                    // Repaint the page so the tag suggestions keep up
+                    // with the typing (a bare `cx.notify()` would not:
+                    // the page, not the state, renders the editor).
+                    this.changed(DashboardChanges::SELECTION, cx)
+                }
+                _ => {}
+            },
+        ));
+        // The editor exists to type in: its input takes focus on open.
+        // Read the focus handle before the entity moves into `row_editor`.
+        let focus = input.read(cx).focus_handle(cx);
+        self.row_editor = Some((transaction_id, kind, input));
+        window.focus(&focus, cx);
+        self.changed(DashboardChanges::SELECTION, cx);
+    }
+
+    /// Close the row editor and drop its input subscription.
+    pub(in crate::ui) fn close_row_editor(&mut self, cx: &mut Context<Self>) {
+        self.row_editor = None;
+        self._row_editor_sub = None;
+        self.changed(DashboardChanges::SELECTION, cx);
+    }
+
+    /// Enter in the note editor: store the trimmed text (blank clears) and
+    /// close; the write's `Changed` reload repaints the row's note icon —
+    /// or takes it off again.
+    pub(in crate::ui) fn save_row_note(
+        &mut self,
+        transaction_id: i64,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.writes_blocked.get() {
+            return;
+        }
+        let note = (!text.trim().is_empty()).then(|| text.trim().to_string());
+        let db = self.db.clone();
+        cx.spawn(async move |this, cx| {
+            let result = on_db_undoable(&db, "set note", move |c| {
+                set_note(c, transaction_id, note.as_deref())
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(_) => {
+                        // Close only this row's note editor — a newer
+                        // editor (another row, or Tags) stays as it is.
+                        if this.row_editor.as_ref().is_some_and(|(id, kind, _)| {
+                            *id == transaction_id && *kind == RowEditorKind::Note
+                        }) {
+                            this.close_row_editor(cx);
+                        }
+                    }
+                    Err(e) => this.notify_err(e, cx),
+                }
+                cx.emit(PageEvent::Changed(Domains::TX));
+            });
+        })
+        .detach();
+    }
+
+    /// Enter in the tag editor (or a clicked suggestion): attach the name,
+    /// creating the tag, clear the input for the next one and stay open;
+    /// the write's `Changed` reload brings the row's chip.
+    pub(in crate::ui) fn add_row_tag(
+        &mut self,
+        transaction_id: i64,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.writes_blocked.get() || name.is_empty() {
+            return;
+        }
+        if let Some((_, _, input)) = &self.row_editor {
+            input.update(cx, |i, cx| i.set_value("", window, cx));
+        }
+        let db = self.db.clone();
+        cx.spawn(async move |this, cx| {
+            let result = on_db_undoable(&db, "add tag", move |c| {
+                add_tag(c, transaction_id, &name).map(|_| ())
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(e) = result {
+                    this.notify_err(e, cx);
+                }
+                cx.emit(PageEvent::Changed(Domains::TX));
+            });
+        })
+        .detach();
+    }
+
+    /// The tag editor's ×: detach the tag from the row; the editor stays
+    /// open for the next change.
+    pub(in crate::ui) fn remove_row_tag(
+        &mut self,
+        transaction_id: i64,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.writes_blocked.get() {
+            return;
+        }
+        let db = self.db.clone();
+        cx.spawn(async move |this, cx| {
+            let result = on_db_undoable(&db, "remove tag", move |c| {
+                remove_tag(c, transaction_id, &name)
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(e) = result {
+                    this.notify_err(e, cx);
+                }
+                cx.emit(PageEvent::Changed(Domains::TX));
+            });
+        })
+        .detach();
     }
 }

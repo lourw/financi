@@ -26,6 +26,13 @@ pub(crate) struct DashboardFilter {
     /// months back. A display option, not a filter: it never narrows the
     /// rows, so it is not persisted.
     pub(in crate::ui) vs_last_year: bool,
+    /// 025 T2: the Tags popover's selection — rows must carry at least
+    /// one of these tags; empty means every row.
+    pub(in crate::ui) tags: Vec<i64>,
+    /// 025 T2: "Show tag totals" — the Summary groups by tag, one row
+    /// per tag, in place of the month grid. A display option; nothing
+    /// narrows and nothing persists.
+    pub(in crate::ui) show_tag_totals: bool,
     /// The legend selection (3.5) and the summary-cell month (3.6) —
     /// the dashboard's category and month narrowing — and the chart and
     /// legend's drill-down level (`None` = the parent level).
@@ -68,6 +75,7 @@ impl DashboardFilter {
             },
             uncategorized_only: self.uncategorized_only,
             show_hidden: self.show_hidden,
+            tags: self.tags.clone(),
         }
     }
 
@@ -116,6 +124,11 @@ pub(crate) struct DashboardData {
     /// — `Some` only while the "vs last year" option is on; the summary's
     /// Δ column is current minus prior, row by row.
     pub(in crate::ui) prior: Option<MonthlySummary>,
+    /// 025 T2: the tag list with totals over the trip's filter —
+    /// `Some` when the trip queried it (startup, or while "Show tag
+    /// totals" is on) and it refreshes the popover's mirror; `None`
+    /// keeps the mirror from the last trip that did.
+    pub(in crate::ui) tags: Option<Vec<TagTotal>>,
     pub(in crate::ui) view_filter: ViewFilter,
     pub(in crate::ui) settings: Option<(DateRange, bool)>,
 }
@@ -185,6 +198,7 @@ pub(crate) fn load_dashboard(
             // 024 T4: no rows means nothing to compare either — and no
             // prior-year query on this trip.
             prior: None,
+            tags: None,
             view_filter,
             settings,
         });
@@ -192,6 +206,15 @@ pub(crate) fn load_dashboard(
     let view_filter = filter.view_filter(DashboardState::today(), ids);
     let table_filter = filter.table_filter();
     let narrow = filter.view_narrow();
+    // 025 T2: the Tags popover needs the tag list from the launch trip,
+    // and "Show tag totals" needs it refreshed every trip while it is on
+    // — otherwise the one load stays exactly the three queries.
+    let tags = if startup || filter.show_tag_totals {
+        log.record("list_tags_with_totals");
+        Some(list_tags_with_totals(c, &view_filter)?)
+    } else {
+        None
+    };
     // 3.55 paging: the total drives the label and `has_more`, the page
     // is what the table builds cells for.
     log.record("count_transactions_filtered");
@@ -239,6 +262,7 @@ pub(crate) fn load_dashboard(
         chart,
         summary,
         prior,
+        tags,
         view_filter,
         settings,
     })
@@ -357,6 +381,11 @@ impl DashboardState {
             self.set_date_range(range, cx);
             self.filter.include_transfers = include_transfers;
             data.view_filter.include_transfers = include_transfers;
+        }
+        // 025 T2: a trip that queried the tag list (startup, or one with
+        // "Show tag totals" on) refreshes the Tags popover's mirror.
+        if let Some(tags) = data.tags.take() {
+            self.tag_totals = tags;
         }
         self.apply_dashboard_rows(data, cx);
         self.stamp_applied(generation);

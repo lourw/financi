@@ -133,6 +133,19 @@ pub(crate) struct DashboardState {
     /// over the range twelve months back, `Some` only while the option is
     /// on. The grid's Δ column is `summary` minus this, row by row.
     pub(in crate::ui) prior_summary: Option<MonthlySummary>,
+    /// 025 T2: every tag in use with its count and amount — the Tags
+    /// popover's list, loaded on the launch trip and refreshed while
+    /// "Show tag totals" is on. See [`DashboardData::tags`].
+    pub(in crate::ui) tag_totals: Vec<TagTotal>,
+    /// 025 AC2: the open row editor — `(row id, which editor, its
+    /// input)`, `None` while none is open. Owned by the page; the render
+    /// mounts it as a bordered form over the dock, and the input's Enter
+    /// writes through the actions (note: save-and-close; tags: add and
+    /// stay).
+    pub(in crate::ui) row_editor: Option<(i64, RowEditorKind, Entity<InputState>)>,
+    /// The open editor input's subscription (Enter, and Change for the
+    /// tag suggestions); replaced with each editor, dropped on close.
+    pub(in crate::ui) _row_editor_sub: Option<Subscription>,
     /// 3.85: the cached `summary_rows()` the grid renders from — built
     /// once per summary load, parent toggle or category change, not per
     /// frame.
@@ -396,6 +409,16 @@ impl DashboardState {
                 let _ = shell.update(cx, |this, cx| this.show_rule(rule, window, cx));
             }) as ShowRuleFn
         };
+        let on_row_editor = {
+            let shell = cx.weak_entity();
+            Rc::new(
+                move |txn: i64, kind: RowEditorKind, window: &mut Window, cx: &mut App| {
+                    let _ = shell.update(cx, |this, cx| {
+                        this.open_row_editor(txn, kind, window, cx);
+                    });
+                },
+            ) as RowEditorFn
+        };
         // 3.86: one 10 px chart label's advance width, measured against
         // the real text system instead of the old `CHART_CHAR_PX` guess.
         // Ten `M`s — the widest common capital — so the per-character
@@ -437,6 +460,7 @@ impl DashboardState {
                     on_apply_rule,
                     on_unpair,
                     on_show_rule,
+                    on_row_editor,
                     on_sort,
                     // 3.86: start collapsed; the `panel:table` bounds
                     // probe feeds the real width through `set_table_width`
@@ -560,6 +584,9 @@ impl DashboardState {
                 rows: Vec::new(),
             },
             prior_summary: None,
+            tag_totals: Vec::new(),
+            row_editor: None,
+            _row_editor_sub: None,
             summary_views: Rc::new(Vec::new()),
             summary_views_dirty: true,
             #[cfg(test)]

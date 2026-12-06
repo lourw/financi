@@ -56,6 +56,9 @@ pub use rules::{add_rule, delete_rule, list_rules, update_rule};
 
 pub mod settings;
 
+pub mod tags;
+pub use tags::{TagTotal, add_tag, list_tags_with_totals, remove_tag, set_note};
+
 pub mod starter_pack;
 pub use starter_pack::{PackRule, PlannedRule, StarterPlan, apply_starter_pack, plan_starter_pack};
 
@@ -163,6 +166,8 @@ pub enum DbError {
     EmptyMerchant(i64),
     #[error("a rule needs a non-empty pattern")]
     EmptyRulePattern,
+    #[error("a tag needs a non-empty name")]
+    EmptyTagName,
     #[error("invalid regex pattern {pattern:?}: {message}")]
     InvalidRulePattern { pattern: String, message: String },
     #[error("That rule doesn't match {0}")]
@@ -194,6 +199,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0006_replacement_fx.sql"),
     include_str!("../migrations/0007_undo.sql"),
     include_str!("../migrations/0008_recurring.sql"),
+    include_str!("../migrations/0009_notes_tags.sql"),
 ];
 
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;

@@ -1001,6 +1001,13 @@ pub struct TransactionRow {
     /// The open flag's reason (`flags.detail`), the flag icon's tooltip;
     /// `None` shows a generic one.
     pub flag_detail: Option<String>,
+    /// The user's free-text note (025); `None` for no note. Only the
+    /// dashboard table's queries (views.rs) fill it; other readers leave
+    /// it `None`.
+    pub note: Option<String>,
+    /// The row's tag names in case-insensitive order (025); empty for an
+    /// untagged row. Filled by the same queries as [`Self::note`].
+    pub tags: Vec<String>,
 }
 
 /// Transactions newest first, optionally for one account. Hidden rows are
@@ -1037,6 +1044,9 @@ pub fn list_transactions(
             // columns; this plain listing never paints the row icon.
             has_open_flag: false,
             flag_detail: None,
+            // Same for the 025 note/tags columns.
+            note: None,
+            tags: Vec::new(),
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)

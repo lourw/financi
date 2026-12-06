@@ -69,13 +69,13 @@ use financi_db::rules::{RuleMatchRow, RuleMatchStatus};
 use financi_db::settings::{self, DateRange};
 use financi_db::{
     Account, CategorySpend, DbError, DbWorker, FlagRow, MonthlySummary, MonthlySummaryRow,
-    RecurringRow, StarterPlan, TransferPair, TransferReview, TxSort, TxSortColumn, TxTableFilter,
-    ViewFilter, ViewNarrow, apply_rule_from_merchant, apply_starter_pack,
+    RecurringRow, StarterPlan, TagTotal, TransferPair, TransferReview, TxSort, TxSortColumn,
+    TxTableFilter, ViewFilter, ViewNarrow, add_tag, apply_rule_from_merchant, apply_starter_pack,
     count_transactions_filtered, create_account, list_accounts, list_category_transactions,
-    list_flags, list_recurring, list_transactions_page, list_transfer_reviews, list_transfers,
-    monthly_summary, plan_starter_pack, resolve_transfer_review, rusqlite::Connection,
-    set_category, set_flag_status, set_hidden, set_recurring_status, sidebar_counts,
-    spend_by_category, unpair_transaction,
+    list_flags, list_recurring, list_tags_with_totals, list_transactions_page,
+    list_transfer_reviews, list_transfers, monthly_summary, plan_starter_pack, remove_tag,
+    resolve_transfer_review, rusqlite::Connection, set_category, set_flag_status, set_hidden,
+    set_note, set_recurring_status, sidebar_counts, spend_by_category, unpair_transaction,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Scrollbar, ScrollbarMode};

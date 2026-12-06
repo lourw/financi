@@ -21,6 +21,8 @@ fn browse_row(hidden: bool, paired: bool) -> TransactionRow {
         category_locked: false,
         has_open_flag: false,
         flag_detail: None,
+        note: None,
+        tags: Vec::new(),
     }
 }
 
@@ -28,18 +30,30 @@ fn browse_row(hidden: bool, paired: bool) -> TransactionRow {
 fn menu_shows_hide_for_a_visible_row_and_unhide_only_for_a_hidden_one() {
     assert_eq!(
         row_menu_items(&browse_row(false, false)),
-        [RowMenuItem::ChangeCategory, RowMenuItem::Hide],
+        [
+            RowMenuItem::ChangeCategory,
+            RowMenuItem::EditNote,
+            RowMenuItem::Tags,
+            RowMenuItem::Hide
+        ],
         "a visible row offers Hide, never Unhide"
     );
     assert_eq!(
         row_menu_items(&browse_row(true, false)),
-        [RowMenuItem::ChangeCategory, RowMenuItem::Unhide],
+        [
+            RowMenuItem::ChangeCategory,
+            RowMenuItem::EditNote,
+            RowMenuItem::Tags,
+            RowMenuItem::Unhide
+        ],
         "a hidden row offers Unhide, never Hide"
     );
     assert_eq!(
         row_menu_items(&browse_row(false, true)),
         [
             RowMenuItem::ChangeCategory,
+            RowMenuItem::EditNote,
+            RowMenuItem::Tags,
             RowMenuItem::Hide,
             RowMenuItem::Unpair
         ],
@@ -47,7 +61,12 @@ fn menu_shows_hide_for_a_visible_row_and_unhide_only_for_a_hidden_one() {
     );
     assert_eq!(
         row_menu_items(&browse_row(true, false)),
-        [RowMenuItem::ChangeCategory, RowMenuItem::Unhide],
+        [
+            RowMenuItem::ChangeCategory,
+            RowMenuItem::EditNote,
+            RowMenuItem::Tags,
+            RowMenuItem::Unhide
+        ],
         "an unpaired row never offers Unpair"
     );
 }
@@ -533,6 +552,222 @@ fn hiding_a_row_under_show_hidden_flips_its_flag_in_the_click_frame(cx: &mut Tes
         table_rows(&shell, cx)
             .iter()
             .any(|r| r.id == target && r.hidden)
+    });
+}
+
+/// 025 AC2: *Edit note…* opens the row's note editor; the popover's input
+/// holds the row's note, Enter saves — the row keeps it (the DB write
+/// lands and the reloaded row carries the note, so the note icon and its
+/// tooltip paint). An empty note clears it again.
+#[gpui::test]
+fn edit_note_from_row_menu(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |c| {
+        create_account(c, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(c);
+    });
+    let (_m, target, _group) = import_and_top_merchant(cx, handle, &shell);
+
+    // *Edit note…* opens the editor popover on the row.
+    with_window(cx, handle, |window, cx| {
+        dash(cx, &shell).update(cx, |d, cx| {
+            d.open_row_editor(target, RowEditorKind::Note, window, cx)
+        });
+    });
+    draw_frame(cx, handle);
+    let input = cx
+        .update(|cx| dash(cx, &shell).read(cx).row_editor.clone())
+        .expect("the editor is open")
+        .2;
+    with_window(cx, handle, |window, cx| {
+        input.update(cx, |i, cx| i.set_value("Birthday gift", window, cx));
+    });
+    with_window(cx, handle, |window, cx| {
+        window.focus(&input.read(cx).focus_handle(cx), cx);
+    });
+    cx.simulate_keystrokes(handle, "enter");
+    wait_until(cx, "the note lands on the row", |cx| {
+        table_rows(&shell, cx)
+            .iter()
+            .any(|r| r.id == target && r.note.as_deref() == Some("Birthday gift"))
+    });
+    // The note icon paints on the row, its selector following the flag
+    // idiom (the `.svg` name as a second literal at the call site).
+    assert!(
+        VisualTestContext::from_window(handle, cx)
+            .debug_bounds(leaked(format!(
+                "dashboard:row-note:{target}:{}",
+                "icons/sticky-note.svg"
+            )))
+            .is_some(),
+        "the row with a note paints the note icon"
+    );
+    // The editor closed with the save.
+    assert!(
+        cx.update(|cx| dash(cx, &shell).read(cx).row_editor.is_none()),
+        "Enter saves and closes the note editor"
+    );
+
+    // Clearing it (empty text) takes the note off the row again.
+    with_window(cx, handle, |window, cx| {
+        dash(cx, &shell).update(cx, |d, cx| {
+            d.open_row_editor(target, RowEditorKind::Note, window, cx)
+        });
+    });
+    draw_frame(cx, handle);
+    let input = cx
+        .update(|cx| dash(cx, &shell).read(cx).row_editor.clone())
+        .expect("the editor is open")
+        .2;
+    // The editor opens with the row's saved note in the box.
+    assert_eq!(
+        cx.update(|cx| input.read(cx).value().to_string()),
+        "Birthday gift",
+        "the editor prefills the row's note"
+    );
+    with_window(cx, handle, |window, cx| {
+        input.update(cx, |i, cx| i.set_value("", window, cx));
+    });
+    with_window(cx, handle, |window, cx| {
+        window.focus(&input.read(cx).focus_handle(cx), cx);
+    });
+    cx.simulate_keystrokes(handle, "enter");
+    wait_until(cx, "the note is cleared", |cx| {
+        table_rows(&shell, cx)
+            .iter()
+            .any(|r| r.id == target && r.note.is_none())
+    });
+}
+
+/// 025 AC2: *Tags…* opens the row's tag editor; Enter adds the typed tag
+/// (the row carries a chip after the merchant), and × on the chip removes
+/// it again.
+#[gpui::test]
+fn add_and_remove_tag_chip(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |c| {
+        create_account(c, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        seed_all_time(c);
+    });
+    let (_m, target, _group) = import_and_top_merchant(cx, handle, &shell);
+
+    with_window(cx, handle, |window, cx| {
+        dash(cx, &shell).update(cx, |d, cx| {
+            d.open_row_editor(target, RowEditorKind::Tags, window, cx)
+        });
+    });
+    draw_frame(cx, handle);
+    let input = cx
+        .update(|cx| dash(cx, &shell).read(cx).row_editor.clone())
+        .expect("the editor is open")
+        .2;
+    with_window(cx, handle, |window, cx| {
+        input.update(cx, |i, cx| i.set_value("Gift", window, cx));
+    });
+    with_window(cx, handle, |window, cx| {
+        window.focus(&input.read(cx).focus_handle(cx), cx);
+    });
+    cx.simulate_keystrokes(handle, "enter");
+    wait_until(cx, "the tag lands on the row", |cx| {
+        table_rows(&shell, cx)
+            .iter()
+            .any(|r| r.id == target && r.tags.iter().any(|t| t == "Gift"))
+    });
+    // The chip paints after the merchant, and the editor's own chip with
+    // its × paints while the editor stays open.
+    bounds(cx, handle, format!("dashboard:row-tag:{target}:Gift"));
+    let remove = format!("dashboard:tag-remove:{target}:Gift");
+    settle(cx, handle);
+    assert!(
+        VisualTestContext::from_window(handle, cx)
+            .debug_bounds(leaked(remove.clone()))
+            .is_some(),
+        "the open editor lists the row's tag with a ×"
+    );
+    click(cx, handle, remove);
+    wait_until(cx, "the chip is gone", |cx| {
+        table_rows(&shell, cx)
+            .iter()
+            .any(|r| r.id == target && r.tags.is_empty())
+    });
+    settle(cx, handle);
+    assert!(
+        VisualTestContext::from_window(handle, cx)
+            .debug_bounds(leaked(format!("dashboard:row-tag:{target}:Gift")))
+            .is_none(),
+        "the removed tag's chip stops painting"
+    );
+}
+
+/// 025 T4: tag autocomplete in the Tags editor. With "Gift" and
+/// "Groceries" in the DB (on other rows), typing "gi" paints the
+/// `dashboard:tag-suggest:Gift` suggestion — and not the non-matching
+/// `Groceries`; clicking the suggestion lands the tag on the row.
+#[gpui::test]
+fn tag_editor_autocompletes_existing_tags(cx: &mut TestAppContext) {
+    let mut target = None;
+    let (handle, shell) = open_shell(cx, |c| {
+        seed_all_time(c);
+        let acct = create_account(c, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        c.execute(
+            "INSERT INTO imports (account_id, parser_id, file_name, imported_at, header_raw,
+                                  encoding, has_bom, line_ending, trailing_newline, row_count)
+             VALUES (?1, 'amex', 'seed.csv', '2026-11-01', X'00', 'utf-8', 0, 'lf', 0, 0)",
+            [acct],
+        )
+        .unwrap();
+        let import = c.last_insert_rowid();
+        let mut line = 0i64;
+        let mut txn = |description: &str| -> i64 {
+            c.execute(
+                "INSERT INTO transactions (account_id, import_id, source_line, raw_bytes,
+                                           row_hash, posted_date, amount_cents,
+                                           description_raw, merchant, category_id)
+                 VALUES (?1, ?2, ?3, X'00', ?4, '2026-11-05', -500, ?5, NULL, NULL)",
+                (acct, import, line, format!("hash-{line}"), description),
+            )
+            .unwrap();
+            line += 1;
+            c.last_insert_rowid()
+        };
+        let gifted = txn("CARD CHARGE");
+        financi_db::add_tag(c, gifted, "Gift").unwrap();
+        let grocer = txn("CORNER STORE");
+        financi_db::add_tag(c, grocer, "Groceries").unwrap();
+        target = Some(txn("CAFE COUNTER")); // the row under edit: untagged
+    });
+    wait_idle(cx, &shell);
+    let target = target.expect("the seed made a target row");
+
+    with_window(cx, handle, |window, cx| {
+        dash(cx, &shell).update(cx, |d, cx| {
+            d.open_row_editor(target, RowEditorKind::Tags, window, cx)
+        });
+    });
+    draw_frame(cx, handle);
+    let input = cx
+        .update(|cx| dash(cx, &shell).read(cx).row_editor.clone())
+        .expect("the editor is open")
+        .2;
+    with_window(cx, handle, |window, cx| {
+        input.update(cx, |i, cx| i.set_value("gi", window, cx));
+    });
+    settle(cx, handle);
+    assert!(
+        VisualTestContext::from_window(handle, cx)
+            .debug_bounds(leaked("dashboard:tag-suggest:Gift".into()))
+            .is_some(),
+        "typing \"gi\" paints the matching tag's suggestion"
+    );
+    assert!(
+        VisualTestContext::from_window(handle, cx)
+            .debug_bounds(leaked("dashboard:tag-suggest:Groceries".into()))
+            .is_none(),
+        "a tag the typed text does not match is not suggested"
+    );
+    click(cx, handle, "dashboard:tag-suggest:Gift");
+    wait_until(cx, "the clicked suggestion lands on the row", |cx| {
+        table_rows(&shell, cx)
+            .iter()
+            .any(|r| r.id == target && r.tags.iter().any(|t| t == "Gift"))
     });
 }
 
