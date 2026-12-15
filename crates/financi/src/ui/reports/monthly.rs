@@ -1,11 +1,15 @@
-//! The *Monthly review* tab (024 T2, AC3): the month picker (prev /
-//! next around a `Sep 2026` label) and the four panels over
+//! The *Monthly review* tab (024 T2, AC3; 028 T1, T2): the year stepper
+//! (`‹ 2026 ›`, ±12 months) and the `Jan`…`Dec` month chips, then the
+//! four panels over
 //! [`MonthlyReview`] — totals (spend, income, net, spend vs the
 //! trailing average), biggest changes, new merchants and largest
 //! expenses. Amounts are `flow::money`; the review's cents are already
 //! positive for spend.
 
 use super::*;
+
+use super::year::MONTH_NAMES;
+use gpui_kit::base::Selectable as _;
 
 use chrono::{Datelike, NaiveDate};
 
@@ -20,15 +24,6 @@ pub(super) fn shift_month(month: &str, delta: i32) -> String {
         .unwrap_or(first)
         .format("%Y-%m")
         .to_string()
-}
-
-/// The picker label for a `YYYY-MM` month: `Sep 2026`
-/// (ui-conventions, *Dates*).
-fn month_label(month: &str) -> String {
-    match NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d") {
-        Ok(first) => first.format("%b %Y").to_string(),
-        Err(_) => month.to_string(),
-    }
 }
 
 /// A panel with the standard title row (ui-conventions, *Components*,
@@ -59,15 +54,44 @@ impl ReportsPage {
     /// The whole Monthly tab: picker above the four cards, scrollable.
     pub(super) fn monthly_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let month = self.month.clone();
+        let year = month.split('-').next().unwrap_or("").to_string();
+        let year_label = year.clone();
+        // 028 AC2: twelve month buttons pick any month of the shown
+        // year in one click; the picked chip reads selected (`:active`).
+        let month_num = month
+            .get(5..7)
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(0);
+        let mut chips = h_flex().gap_1();
+        for (i, name) in MONTH_NAMES.iter().enumerate() {
+            let mm = format!("{:02}", i + 1);
+            let selected = i as u32 + 1 == month_num;
+            let selector = format!(
+                "reports:month-chip:{mm}{}",
+                if selected { ":active" } else { "" }
+            );
+            chips = chips.child(
+                Button::new(("reports-month-chip", i))
+                    .label(*name)
+                    .ghost()
+                    .xsmall()
+                    .selected(selected)
+                    .debug_selector(move || selector.clone())
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        let year: String = this.month.chars().take(4).collect();
+                        this.set_month(format!("{year}-{mm}"), cx);
+                    })),
+            );
+        }
         let picker = h_flex()
             .gap_2()
             .items_center()
             .child(
-                Button::new("reports-prev-month")
+                Button::new("reports-monthly-prev-year")
                     .icon(IconName::ChevronLeft)
-                    .debug_selector(|| "reports:prev-month".to_string())
+                    .debug_selector(|| "reports:monthly-prev-year".to_string())
                     .on_click(cx.listener(|this, _, _window, cx| {
-                        let prev = shift_month(&this.month, -1);
+                        let prev = shift_month(&this.month, -12);
                         this.set_month(prev, cx);
                     })),
             )
@@ -75,18 +99,24 @@ impl ReportsPage {
                 div()
                     .id("reports-month")
                     .debug_selector(move || format!("reports:month:{month}"))
-                    .text_sm()
-                    .child(month_label(&self.month)),
+                    .child(
+                        div()
+                            .id("reports-monthly-year")
+                            .debug_selector(move || format!("reports:monthly-year:{year}"))
+                            .text_sm()
+                            .child(year_label),
+                    ),
             )
             .child(
-                Button::new("reports-next-month")
+                Button::new("reports-monthly-next-year")
                     .icon(IconName::ChevronRight)
-                    .debug_selector(|| "reports:next-month".to_string())
+                    .debug_selector(|| "reports:monthly-next-year".to_string())
                     .on_click(cx.listener(|this, _, _window, cx| {
-                        let next = shift_month(&this.month, 1);
+                        let next = shift_month(&this.month, 12);
                         this.set_month(next, cx);
                     })),
-            );
+            )
+            .child(chips);
         let body: AnyElement = match self.review.clone() {
             None => panel(cx, false)
                 .child(none_line(cx, "reports:loading", "Loading…"))

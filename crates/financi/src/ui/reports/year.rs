@@ -21,7 +21,7 @@ use financi_db::reports::YearReview;
 /// Month-heading titles for the grid (ui-conventions, *Dates*: the year
 /// rides in the picker, so the columns are bare months). `DataCol`
 /// titles are `&'static str`, hence a const table.
-const MONTH_NAMES: [&str; 12] = [
+pub(super) const MONTH_NAMES: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 

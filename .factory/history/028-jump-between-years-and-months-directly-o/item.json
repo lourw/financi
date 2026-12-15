@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "id": 28,
+  "slug": "jump-between-years-and-months-directly-o",
+  "title": "Jump between years and months directly on the Monthly review",
+  "kind": "feat",
+  "scope": "reports",
+  "priority": 2,
+  "status": "merged",
+  "park_reason": "",
+  "base": "c0ec9373079483079237417272d26bc898a0a350",
+  "created": 1797324647.7444167,
+  "updated": 1797339429.8680677,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Add the year stepper to the Monthly review picker",
+      "covers": "AC1",
+      "deps": "",
+      "status": "verified",
+      "sha": "382510881609f34a5020f9c91516c141378a53ea",
+      "note": "Year stepper (±12 via shift_month) with `reports:monthly-year:{YYYY}` label added to the Monthly picker; new test `monthly_year_stepper_moves_by_a_year` passes, gate PASS.",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Add Jan–Dec month buttons to the Monthly review picker",
+      "covers": "AC2",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "30f5ee17a662cef20e79607b4205c5e0f92dbbd9",
+      "note": "Month chips `reports:month-chip:\u003cMM\u003e` added beside the year stepper; new test passes, gate PASS (format, lint, test).",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 5,
+    "cost_usd": 0,
+    "secs": 4343.3474283860005,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1797324647.7459052,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1797324647.7786462,
+      "kind": "doc",
+      "msg": "imported plan (2 tasks)"
+    },
+    {
+      "ts": 1797324647.7814937,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1797335085.9251454,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1797336718.8925247,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1797336725.778524,
+      "task": 1,
+      "kind": "commit",
+      "msg": "38251088 3 files changed, 118 insertions(+), 69 deletions(-)"
+    },
+    {
+      "ts": 1797336967.2295244,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1797336969.5588162,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1797338849.005495,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1797338858.3519197,
+      "task": 2,
+      "kind": "commit",
+      "msg": "30f5ee17 3 files changed, 78 insertions(+), 4 deletions(-)"
+    },
+    {
+      "ts": 1797339267.861917,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1797339278.1471436,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1797339278.1496418,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1797339413.925147,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1797339429.8698971,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

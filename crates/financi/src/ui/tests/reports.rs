@@ -6,6 +6,57 @@
 
 use super::*;
 
+/// Seed for the Monthly review tests: Groceries ran -10 000 Apr–Sep
+/// 2026 (trailing avg 10 000) and -50 000 in October (change +40 000);
+/// flat Coffee (zero change) is never listed.
+fn seed_monthly(conn: &financi_db::rusqlite::Connection) {
+    let account = create_account(conn, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+    conn.execute(
+        "INSERT INTO imports (account_id, parser_id, file_name, imported_at, header_raw,
+                              encoding, has_bom, line_ending, trailing_newline, row_count)
+         VALUES (?1, 'amex', 'seed.csv', '2026-11-08', X'00', 'utf-8', 0, 'lf', 0, 13)",
+        [account],
+    )
+    .unwrap();
+    let import = conn.last_insert_rowid();
+    let groceries =
+        financi_db::categories::create_parent(conn, "Groceries", CategoryKind::Expense).unwrap();
+    let coffee =
+        financi_db::categories::create_parent(conn, "Coffee", CategoryKind::Expense).unwrap();
+    // Direct inserts, categorized so the review groups them under
+    // real categories (style: `tests/recurring.rs`).
+    let mut line = 0i64;
+    let mut insert = |date: &str, cents: i64, merchant: &str, category: i64| {
+        line += 1;
+        conn.execute(
+            "INSERT INTO transactions (account_id, import_id, source_line, raw_bytes,
+                                       row_hash, posted_date, processed_date, amount_cents,
+                                       description_raw, merchant, category_id)
+             VALUES (?1, ?2, ?3, X'00', ?4, ?5, ?5, ?6, ?7, ?7, ?8)",
+            (
+                account,
+                import,
+                line,
+                format!("hash-{account}-{line}"),
+                date,
+                cents,
+                merchant,
+                category,
+            ),
+        )
+        .unwrap();
+    };
+    // Groceries: -10 000 on the 5th, Apr–Sep 2026; -50 000 in Oct.
+    for m in 4..=9 {
+        insert(&format!("2026-{m:02}-05"), -10_000, "GROCER", groceries);
+    }
+    insert("2026-10-05", -50_000, "GROCER", groceries);
+    // Coffee: flat -5 000 on the 6th, Apr–Oct 2026 (zero change).
+    for m in 4..=10 {
+        insert(&format!("2026-{m:02}-06"), -5_000, "CAFE", coffee);
+    }
+}
+
 /// AC3: opening Reports shows the Monthly review of the last full month
 /// (Oct 2026 under the pinned 2026-11-15 clock), and the biggest change
 /// against the trailing 6-month average paints with its amount:
@@ -14,54 +65,7 @@ use super::*;
 /// listed at all.
 #[gpui::test]
 fn monthly_review_shows_biggest_changes(cx: &mut TestAppContext) {
-    let (handle, shell) = open_shell(cx, |conn| {
-        let account = create_account(conn, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
-        conn.execute(
-            "INSERT INTO imports (account_id, parser_id, file_name, imported_at, header_raw,
-                                  encoding, has_bom, line_ending, trailing_newline, row_count)
-             VALUES (?1, 'amex', 'seed.csv', '2026-11-08', X'00', 'utf-8', 0, 'lf', 0, 13)",
-            [account],
-        )
-        .unwrap();
-        let import = conn.last_insert_rowid();
-        let groceries =
-            financi_db::categories::create_parent(conn, "Groceries", CategoryKind::Expense)
-                .unwrap();
-        let coffee =
-            financi_db::categories::create_parent(conn, "Coffee", CategoryKind::Expense).unwrap();
-        // Direct inserts, categorized so the review groups them under
-        // real categories (style: `tests/recurring.rs`).
-        let mut line = 0i64;
-        let mut insert = |date: &str, cents: i64, merchant: &str, category: i64| {
-            line += 1;
-            conn.execute(
-                "INSERT INTO transactions (account_id, import_id, source_line, raw_bytes,
-                                           row_hash, posted_date, processed_date, amount_cents,
-                                           description_raw, merchant, category_id)
-                 VALUES (?1, ?2, ?3, X'00', ?4, ?5, ?5, ?6, ?7, ?7, ?8)",
-                (
-                    account,
-                    import,
-                    line,
-                    format!("hash-{account}-{line}"),
-                    date,
-                    cents,
-                    merchant,
-                    category,
-                ),
-            )
-            .unwrap();
-        };
-        // Groceries: -10 000 on the 5th, Apr–Sep 2026; -50 000 in Oct.
-        for m in 4..=9 {
-            insert(&format!("2026-{m:02}-05"), -10_000, "GROCER", groceries);
-        }
-        insert("2026-10-05", -50_000, "GROCER", groceries);
-        // Coffee: flat -5 000 on the 6th, Apr–Oct 2026 (zero change).
-        for m in 4..=10 {
-            insert(&format!("2026-{m:02}-06"), -5_000, "CAFE", coffee);
-        }
-    });
+    let (handle, shell) = open_shell(cx, seed_monthly);
     wait_idle(cx, &shell);
     cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Reports, cx)));
     wait_until(cx, "the monthly review loads", |cx| {
@@ -90,6 +94,93 @@ fn monthly_review_shows_biggest_changes(cx: &mut TestAppContext) {
     assert!(
         !paints(cx, handle, "reports:change:Coffee:0"),
         "a category with no change is not listed"
+    );
+}
+
+/// 028 AC1: the year stepper on the Monthly review picker moves the
+/// reviewed month by ±12 keeping the month number — Oct 2026 → Oct 2027
+/// → back — reloading the review each time, with the year label
+/// following (`reports:monthly-year:<YYYY>`).
+#[gpui::test]
+fn monthly_year_stepper_moves_by_a_year(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_monthly);
+    wait_idle(cx, &shell);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Reports, cx)));
+    wait_until(cx, "the monthly review loads", |cx| {
+        shell.read(cx).reports.read(cx).review.is_some()
+    });
+    settle(cx, handle);
+    assert!(
+        paints(cx, handle, "reports:monthly-year:2026"),
+        "the year stepper shows the reviewed year"
+    );
+
+    click(cx, handle, "reports:monthly-next-year");
+    wait_until(cx, "the 2027 review loads", |cx| {
+        let reports = shell.read(cx).reports.read(cx);
+        reports.month == "2027-10" && reports.review.is_some()
+    });
+    settle(cx, handle);
+    assert!(
+        paints(cx, handle, "reports:monthly-year:2027"),
+        "next year keeps the month number and moves the year"
+    );
+    assert!(
+        paints(cx, handle, "reports:month:2027-10"),
+        "the picker row carries the new month"
+    );
+
+    click(cx, handle, "reports:monthly-prev-year");
+    wait_until(cx, "the 2026 review reloads", |cx| {
+        let reports = shell.read(cx).reports.read(cx);
+        reports.month == "2026-10" && reports.review.is_some()
+    });
+    settle(cx, handle);
+    assert!(
+        paints(cx, handle, "reports:monthly-year:2026"),
+        "prev year returns to 2026-10"
+    );
+}
+
+/// 028 AC2: the month buttons beside the year stepper — from the default
+/// 2026-10, clicking `reports:month-chip:03` reviews March of the shown
+/// year, and the picked chip reads selected (the `:active` suffix, the
+/// codebase's selected-row convention) while October's chip stops.
+#[gpui::test]
+fn monthly_month_chip_picks_that_month(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_monthly);
+    wait_idle(cx, &shell);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Reports, cx)));
+    wait_until(cx, "the monthly review loads", |cx| {
+        shell.read(cx).reports.read(cx).review.is_some()
+    });
+    settle(cx, handle);
+    assert!(
+        paints(cx, handle, "reports:month-chip:03"),
+        "the twelve month buttons paint beside the stepper"
+    );
+    assert!(
+        paints(cx, handle, "reports:month-chip:10:active"),
+        "the default month's chip reads selected"
+    );
+
+    click(cx, handle, "reports:month-chip:03");
+    wait_until(cx, "the 2026-03 review loads", |cx| {
+        let reports = shell.read(cx).reports.read(cx);
+        reports.month == "2026-03" && reports.review.is_some()
+    });
+    settle(cx, handle);
+    assert!(
+        paints(cx, handle, "reports:month:2026-03"),
+        "the picker row carries the picked month"
+    );
+    assert!(
+        paints(cx, handle, "reports:month-chip:03:active"),
+        "the picked chip reads selected"
+    );
+    assert!(
+        !paints(cx, handle, "reports:month-chip:10:active"),
+        "the October chip stops reading selected"
     );
 }
 

@@ -636,8 +636,10 @@ pill. The empty state reads "No subscriptions yet."
 
 **Reports.** (v1.4) Sidebar item under a new *Insights* section (between
 *Organize* and *Data*), no pill. `TabBar`: *Monthly review* | *Year in
-review*. *Monthly review* — a month picker (chevron buttons around a
-`Sep 2026` label, defaulting to the last full month) over four `Panel`
+review*. *Monthly review* — a picker row: a year stepper (chevron
+buttons around a `2026` label, moving the reviewed month ±12 and
+keeping the month number) then month buttons `Jan`…`Dec`, defaulting to
+the last full month, over four `Panel`
 cards: Totals (Spend, Income, Net, Spend vs 6-mo avg — `flow::money`
 stats), Biggest changes (name, month spend, Δ, muted percent), New
 merchants, Largest expenses (date, merchant, muted amount). *Year in
