@@ -242,26 +242,29 @@ impl Render for ReportsPage {
             .gap_3()
             .child(page_header(cx, "Reports", "", Vec::new()))
             .child(
-                div().debug_selector(|| "reports:tabs".to_string()).child(
-                    TabBar::new("reports-tabs")
-                        .child(
-                            Tab::new()
-                                .label("Monthly review")
-                                .debug_selector(|| "reports:tab:monthly".to_string()),
-                        )
-                        .child(
-                            Tab::new()
-                                .label("Year in review")
-                                .debug_selector(|| "reports:tab:year".to_string()),
-                        )
-                        .selected_index(tab)
-                        .on_click(move |ix, _window, cx| {
-                            page.update(cx, |this, cx| {
-                                this.tab = *ix;
-                                cx.notify();
-                            });
-                        }),
-                ),
+                div()
+                    .flex_none()
+                    .debug_selector(|| "reports:tabs".to_string())
+                    .child(
+                        TabBar::new("reports-tabs")
+                            .child(
+                                Tab::new()
+                                    .label("Monthly review")
+                                    .debug_selector(|| "reports:tab:monthly".to_string()),
+                            )
+                            .child(
+                                Tab::new()
+                                    .label("Year in review")
+                                    .debug_selector(|| "reports:tab:year".to_string()),
+                            )
+                            .selected_index(tab)
+                            .on_click(move |ix, _window, cx| {
+                                page.update(cx, |this, cx| {
+                                    this.tab = *ix;
+                                    cx.notify();
+                                });
+                            }),
+                    ),
             )
             .child(if tab == TAB_YEAR {
                 self.year_body(cx)

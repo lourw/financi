@@ -257,7 +257,7 @@ impl ReportsPage {
                 .child(Self::year_merchants_card(cx, &review))
                 .into_any_element(),
         };
-        div()
+        v_flex()
             .id("reports-year-scroll")
             .debug_selector(|| "reports:year".to_string())
             .flex_1()

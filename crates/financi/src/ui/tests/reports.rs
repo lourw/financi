@@ -230,3 +230,60 @@ fn year_review_exports_csv(cx: &mut TestAppContext) {
         "Groceries' grid row with its total and Δ:\n{written}"
     );
 }
+
+/// 027 AC1/AC2: the tab bar paints at its natural height on both tabs —
+/// each tab's bounds lie fully inside the `reports:tabs` wrapper — and
+/// the Year body lays out as a flex column so the grid panel's bottom
+/// stays inside the viewport.
+#[gpui::test]
+fn reports_tabs_paint_unclipped(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_years);
+    wait_idle(cx, &shell);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Reports, cx)));
+    wait_until(cx, "both reviews load", |cx| {
+        let reports = shell.read(cx).reports.read(cx);
+        reports.review.is_some() && reports.year_review.is_some()
+    });
+    settle(cx, handle);
+
+    // AC1 on the current tab: every tab lies fully inside the wrapper
+    // and the wrapper is at least as tall as the tabs themselves.
+    let tabs_unclipped = |cx: &mut TestAppContext| {
+        let wrap = bounds(cx, handle, "reports:tabs");
+        for sel in ["reports:tab:monthly", "reports:tab:year"] {
+            let tab = bounds(cx, handle, sel);
+            assert!(
+                tab.origin.y >= wrap.origin.y - px(0.5),
+                "{sel} starts inside the tabs wrapper: tab top {} vs wrapper top {}",
+                tab.origin.y,
+                wrap.origin.y,
+            );
+            assert!(
+                tab.origin.y + tab.size.height <= wrap.origin.y + wrap.size.height + px(0.5),
+                "{sel} ends inside the tabs wrapper: tab bottom {} vs wrapper bottom {}",
+                tab.origin.y + tab.size.height,
+                wrap.origin.y + wrap.size.height,
+            );
+            assert!(
+                wrap.size.height >= tab.size.height - px(0.5),
+                "the tabs wrapper is at least as tall as {sel}: wrapper {} vs tab {}",
+                wrap.size.height,
+                tab.size.height,
+            );
+        }
+    };
+    tabs_unclipped(cx);
+
+    // AC1 again on the Year tab, plus AC2: nothing hangs past the body.
+    click(cx, handle, "reports:tab:year");
+    settle(cx, handle);
+    tabs_unclipped(cx);
+    let body = bounds(cx, handle, "reports:year");
+    let grid = bounds(cx, handle, "reports:year-grid");
+    assert!(
+        grid.origin.y + grid.size.height <= body.origin.y + body.size.height + px(0.5),
+        "the grid panel stays inside the Year body: grid bottom {} vs body bottom {}",
+        grid.origin.y + grid.size.height,
+        body.origin.y + body.size.height,
+    );
+}

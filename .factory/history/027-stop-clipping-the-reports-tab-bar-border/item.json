@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "id": 27,
+  "slug": "stop-clipping-the-reports-tab-bar-border",
+  "title": "Stop clipping the Reports tab bar borders",
+  "kind": "fix",
+  "scope": "reports",
+  "priority": 2,
+  "status": "merged",
+  "park_reason": "",
+  "base": "49ab826620bce391ace40238e009e483fe66ffe8",
+  "created": 1797324629.4591532,
+  "updated": 1797327292.9702992,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Keep the Reports tab bar and Year body from being clipped",
+      "covers": "AC1,AC2",
+      "deps": "",
+      "status": "verified",
+      "sha": "c4627dafce346672b74dadd3e70d8e32b2bde80b",
+      "note": "flex_none on reports:tabs + v_flex on reports-year-scroll; new reports_tabs_paint_unclipped covers AC1/AC2; gate PASS (format, lint, test).",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 3,
+    "cost_usd": 0,
+    "secs": 2288.725243447,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1797324629.4605243,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1797324629.4786923,
+      "kind": "doc",
+      "msg": "imported plan (1 tasks)"
+    },
+    {
+      "ts": 1797324629.4814534,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1797324630.4883332,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1797326128.002249,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1797326134.740966,
+      "task": 1,
+      "kind": "commit",
+      "msg": "c4627daf 3 files changed, 81 insertions(+), 21 deletions(-)"
+    },
+    {
+      "ts": 1797327077.8996735,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1797327086.9132404,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1797327086.916008,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1797327287.862747,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1797327292.9715219,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}
