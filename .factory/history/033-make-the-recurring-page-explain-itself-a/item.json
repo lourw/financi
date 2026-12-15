@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "id": 33,
+  "slug": "make-the-recurring-page-explain-itself-a",
+  "title": "Make the Recurring page explain itself and show confirmed subscriptions",
+  "kind": "feat",
+  "scope": "recurring",
+  "priority": 2,
+  "status": "merged",
+  "park_reason": "",
+  "base": "1b7ca65f78b3510a9e29159299acdf62269a3bb7",
+  "created": 1797324819.6126213,
+  "updated": 1797351320.8312485,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Add the Recurring empty-state help and list hint",
+      "covers": "AC1",
+      "deps": "",
+      "status": "verified",
+      "sha": "d1d95c0fe57ba73900a852f2862aa236fb391654",
+      "note": "Empty-state help (`recurring:empty-help`) and list hint (`recurring:hint`) added with 2 new tests; conventions updated; gate PASS (format, lint, test).",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Keep confirmed series in place with a confirmed tag",
+      "covers": "AC2",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "795f956860bc189d24004d6ab663935455c206bf",
+      "note": "Confirm keeps the row in place with a confirmed tag and hides its Confirm button; test added, gate PASS (format, lint, test).",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 5,
+    "cost_usd": 0,
+    "secs": 5186.132906344,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1797324819.6143003,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1797324819.6515465,
+      "kind": "doc",
+      "msg": "imported plan (2 tasks)"
+    },
+    {
+      "ts": 1797324819.6550035,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1797346134.1443691,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1797347554.8263779,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1797347572.8920066,
+      "task": 1,
+      "kind": "commit",
+      "msg": "d1d95c0f 3 files changed, 77 insertions(+), 5 deletions(-)"
+    },
+    {
+      "ts": 1797348417.1143105,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1797348423.1626418,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1797350114.0858319,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1797350121.9804022,
+      "task": 2,
+      "kind": "commit",
+      "msg": "795f9568 3 files changed, 139 insertions(+), 31 deletions(-)"
+    },
+    {
+      "ts": 1797351106.022038,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1797351129.2882686,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1797351129.2911816,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1797351303.7766767,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1797351320.8325286,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

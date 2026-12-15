@@ -146,10 +146,11 @@ impl RecurringPage {
     }
 
     /// The write behind both row actions: set a series' status.
-    /// Optimistic (3.84, like the Flags page): the row leaves the page's
-    /// own list in the click's frame and, if the write fails, returns at
-    /// its index. Recurring writes are not undo-journaled (022), so this
-    /// is `on_db`, never `on_db_undoable`.
+    /// Optimistic (3.84, like the Flags page): an ignored row leaves the
+    /// page's own list in the click's frame and returns at its index if
+    /// the write fails; a confirmed row stays in place and gains the
+    /// status there (AC2), reverted on failure. Recurring writes are not
+    /// undo-journaled (022), so this is `on_db`, never `on_db_undoable`.
     fn set_status(
         &mut self,
         id: i64,
@@ -171,9 +172,18 @@ impl RecurringPage {
         // drop it anyway (the series leaves `list_recurring`).
         let ignoring = status == "ignored";
         // The paint: remember where the row was so a failure can put it
-        // back (unless a reload has meanwhile brought it back).
+        // back (unless a reload has meanwhile brought it back). Confirm
+        // keeps the row and flips its status in place (AC2).
         let at = self.series.iter().position(|r| r.id == id);
-        let undo = at.map(|index| (index, self.series.remove(index)));
+        let undo = at.map(|index| {
+            let old = self.series[index].clone();
+            if ignoring {
+                self.series.remove(index);
+            } else {
+                self.series[index].status = status.to_string();
+            }
+            (index, old)
+        });
         if ignoring && self.focused == Some(id) {
             self.focused = None;
             self.charges = Rc::new(Vec::new());
@@ -188,11 +198,17 @@ impl RecurringPage {
                 match result {
                     Ok(()) => this.toast(ok_toast, false, cx),
                     Err(e) => {
-                        if let Some((index, row)) = undo
-                            && !this.series.iter().any(|r| r.id == id)
-                        {
-                            let at = index.min(this.series.len());
-                            this.series.insert(at, row);
+                        if let Some((index, row)) = undo {
+                            match this.series.iter().position(|r| r.id == id) {
+                                // Ignore: put the removed row back at its
+                                // index. Confirm: just revert the status.
+                                None if ignoring => {
+                                    let at = index.min(this.series.len());
+                                    this.series.insert(at, row);
+                                }
+                                Some(at) => this.series[at].status = row.status,
+                                None => {}
+                            }
                         }
                         this.toast(&format!("Could not {verb}: {e}"), true, cx);
                     }
@@ -299,6 +315,13 @@ impl RecurringPage {
         // Row index → series id, so the cells and actions closures never
         // borrow the page (the Flags page's `shown` pattern).
         let ids: Rc<Vec<i64>> = Rc::new(self.series.iter().map(|r| r.id).collect());
+        // AC2: a confirmed row no longer offers *Confirm*.
+        let confirmed: Rc<Vec<bool>> = Rc::new(
+            self.series
+                .iter()
+                .map(|r| r.status == "confirmed")
+                .collect(),
+        );
         let columns = vec![
             DataCol::new("Merchant", Col::Flex, ColAlign::Left),
             DataCol::new("Cadence", Col::Fixed(100.), ColAlign::Left),
@@ -343,6 +366,19 @@ impl RecurringPage {
                                         })
                                         .child("stopped"),
                                 )
+                            })
+                            .when(r.status == "confirmed", |d| {
+                                d.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .debug_selector({
+                                            let id = r.id;
+                                            move || format!("recurring:tag:confirmed:{id}")
+                                        })
+                                        .child("confirmed"),
+                                )
                             });
                         vec![
                             ListCell::from(merchant.into_any_element()),
@@ -380,8 +416,9 @@ impl RecurringPage {
             })
             .actions(170., move |_, item, _, cx| match item {
                 DataItem::Row { id, .. } => {
+                    let is_confirmed = confirmed[*id];
                     let id = ids[*id];
-                    vec![
+                    let mut actions = vec![
                         Button::new(SharedString::from(format!("recurring-ignore-{id}")))
                             .label("Ignore")
                             .ghost()
@@ -392,17 +429,23 @@ impl RecurringPage {
                                 this.set_status(id, "ignored", window, cx);
                             }))
                             .into_any_element(),
-                        Button::new(SharedString::from(format!("recurring-confirm-{id}")))
-                            .label("Confirm")
-                            .ghost()
-                            .xsmall()
-                            .debug_selector(move || format!("recurring:confirm:{id}"))
-                            .tooltip("Keep watching this subscription")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.set_status(id, "confirmed", window, cx);
-                            }))
-                            .into_any_element(),
-                    ]
+                    ];
+                    // AC2: a confirmed row keeps *Ignore* but not *Confirm*.
+                    if !is_confirmed {
+                        actions.push(
+                            Button::new(SharedString::from(format!("recurring-confirm-{id}")))
+                                .label("Confirm")
+                                .ghost()
+                                .xsmall()
+                                .debug_selector(move || format!("recurring:confirm:{id}"))
+                                .tooltip("Keep watching this subscription")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.set_status(id, "confirmed", window, cx);
+                                }))
+                                .into_any_element(),
+                        );
+                    }
+                    actions
                 }
                 DataItem::Group { .. } => Vec::new(),
             });
@@ -505,18 +548,48 @@ impl Render for RecurringPage {
         let body: AnyElement = if self.series.is_empty() {
             panel(cx, false)
                 .child(
-                    div()
+                    v_flex()
                         .debug_selector(|| "recurring:empty".to_string())
                         .flex_1()
-                        .flex()
                         .items_center()
                         .justify_center()
+                        .gap_1()
                         .text_color(muted)
-                        .child("No subscriptions yet."),
+                        .child("No subscriptions yet.")
+                        .child(
+                            div()
+                                .debug_selector(|| "recurring:empty-help".to_string())
+                                .text_sm()
+                                .max_w(px(420.))
+                                .text_center()
+                                .child(
+                                    "Subscriptions appear here automatically once a \
+                                     merchant charges you 3 or more times on a weekly, \
+                                     monthly, quarterly or yearly schedule at about the \
+                                     same amount.",
+                                ),
+                        ),
                 )
                 .into_any_element()
         } else {
-            self.series_list(cx)
+            // 033: a muted hint above the list explains where the series
+            // come from and what the row actions mean.
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .gap_1()
+                .child(
+                    div()
+                        .debug_selector(|| "recurring:hint".to_string())
+                        .text_sm()
+                        .text_color(muted)
+                        .child(
+                            "Found in your transactions. Confirm the real subscriptions \
+                             and ignore the rest; click a row to see its charges.",
+                        ),
+                )
+                .child(self.series_list(cx))
+                .into_any_element()
         };
         // The page's own key context, so Escape is *this* page's Cancel
         // (`ui::init` binds it per context); the root takes focus when

@@ -623,18 +623,26 @@ settings into the draft and Save writes them back, applying to future
 imports only — flags already recorded stand.
 
 **Recurring.** (v1.3) One `DataList` of detected series — Merchant
-(ellipsized, trailing muted `text_xs` *price up* / *stopped* tags), Cadence
-("Weekly"/"Monthly"/"Quarterly"/"Yearly", 100 px), Last charge (110 px),
-Next expected (120 px) and Yearly cost (right, 120 px, `flow::money`). Each
-row carries hover-revealed *Ignore* and *Confirm* `ghost` `xsmall` buttons
-(optimistic like the flags' — the row leaves in the click's frame, a failure
-puts it back); an ignored series never returns to the list. Clicking a row
+(ellipsized, trailing muted `text_xs` *price up* / *stopped* / *confirmed*
+tags), Cadence ("Weekly"/"Monthly"/"Quarterly"/"Yearly", 100 px), Last charge
+(110 px), Next expected (120 px) and Yearly cost (right, 120 px,
+`flow::money`). Each row carries hover-revealed *Ignore* and *Confirm*
+`ghost` `xsmall` buttons (optimistic like the flags' — an ignored row leaves
+in the click's frame, a failure puts it back; a confirmed row stays in place,
+gains the *confirmed* tag and no longer offers *Confirm*); an ignored series
+never returns to the list. Clicking a row
 lists its member charges (Date 110 px, Merchant flex, Amount right 120 px)
 in a heading-less `DataList` in a split of the one panel below the series
 list (the Rules page's split, ~55/45, divided by a border); clicking the row
 again closes it. The header summary is "<N> subscriptions · <cost> a year"
 (the sum of the series' yearly costs); the sidebar has a plain item, no
-pill. The empty state reads "No subscriptions yet."
+pill. With no series the panel centres "No subscriptions yet." over a
+muted `text_sm` help line (centred, max 420 px): "Subscriptions appear
+here automatically once a merchant charges you 3 or more times on a
+weekly, monthly, quarterly or yearly schedule at about the same amount."
+With series listed, a muted `text_sm` hint line sits above the panel:
+"Found in your transactions. Confirm the real subscriptions and ignore
+the rest; click a row to see its charges."
 
 **Reports.** (v1.4) Sidebar item under a new *Insights* section (between
 *Organize* and *Data*), no pill. `TabBar`: *Monthly review* | *Year in

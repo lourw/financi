@@ -1,8 +1,9 @@
 //! Tests for `ui/recurring.rs` (v1.3): the Recurring page — the series
 //! `DataList` with the yearly total in the header summary (AC5), the
 //! *price up* / *stopped* tags, the optimistic *Ignore* action whose
-//! status survives a re-detection (AC6), and the click-to-expand member
-//! charges under the list (AC7).
+//! status survives a re-detection (AC6), *Confirm* tagging its row in
+//! place (AC2), and the click-to-expand member charges under the
+//! list (AC7).
 
 use super::*;
 
@@ -328,6 +329,68 @@ fn ignore_hides_and_survives_rerun(cx: &mut TestAppContext) {
     );
 }
 
+/// AC2: *Confirm* keeps the row in place (it never leaves the list),
+/// tags it with a muted *confirmed* after the merchant and drops its
+/// *Confirm* button — and a series loaded with `status == "confirmed"`
+/// (the reload from the database) shows the same tag.
+#[gpui::test]
+fn confirm_tags_the_row_in_place(cx: &mut TestAppContext) {
+    let (s, handle, shell) = open_recurring(cx, &["monthly", "yearly"]);
+    // Row actions are hover-revealed (ui-conventions *Lists*).
+    let mut window = VisualTestContext::from_window(handle, cx);
+    let row = bounds(cx, handle, format!("recurring:row:{}", s.monthly));
+    window.simulate_mouse_move(row.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    draw_frame(cx, handle);
+    assert!(paints(
+        cx,
+        handle,
+        format!("recurring:confirm:{}", s.monthly)
+    ));
+    click(cx, handle, format!("recurring:confirm:{}", s.monthly));
+    // The row never leaves the page's list, not even for a frame: it is
+    // still there in the click's frame, optimistically confirmed.
+    assert!(
+        cx.update(|cx| shell
+            .read(cx)
+            .recurring
+            .read(cx)
+            .series
+            .iter()
+            .any(|r| r.id == s.monthly && r.status == "confirmed")),
+        "the confirmed row stays in place in the click's frame"
+    );
+    settle(cx, handle);
+    assert!(
+        paints(cx, handle, format!("recurring:row:{}", s.monthly)),
+        "the confirmed series keeps its row"
+    );
+    assert!(
+        paints(cx, handle, format!("recurring:tag:confirmed:{}", s.monthly)),
+        "the confirmed row carries the tag"
+    );
+    assert!(
+        !paints(cx, handle, format!("recurring:confirm:{}", s.monthly)),
+        "the confirmed row no longer offers *Confirm*"
+    );
+    // The write landed: after the reload the page's rows come from the
+    // snapshot, and the loaded `confirmed` status paints the same tag.
+    wait_idle(cx, &shell);
+    settle(cx, handle);
+    assert!(
+        paints(cx, handle, format!("recurring:row:{}", s.monthly)),
+        "the row survives the reload"
+    );
+    assert!(
+        paints(cx, handle, format!("recurring:tag:confirmed:{}", s.monthly)),
+        "the loaded confirmed series shows the tag"
+    );
+    assert!(
+        !paints(cx, handle, format!("recurring:confirm:{}", s.monthly)),
+        "the loaded confirmed row hides *Confirm* too"
+    );
+}
+
 /// AC7: clicking a series row lists its member charges (date, merchant,
 /// amount) under the list; clicking the row again closes the panel.
 #[gpui::test]
@@ -359,5 +422,41 @@ fn click_lists_charges(cx: &mut TestAppContext) {
     assert!(
         !paints(cx, handle, "recurring:charges"),
         "the second click closes the panel"
+    );
+}
+
+/// 033 AC1: the empty state explains how series get detected — the
+/// "No subscriptions yet." line plus the muted help line — and shows
+/// no list hint.
+#[gpui::test]
+fn empty_state_explains_detection(cx: &mut TestAppContext) {
+    let (_s, handle, _shell) = open_recurring(cx, &[]);
+    assert!(
+        paints(cx, handle, "recurring:empty"),
+        "the empty state paints"
+    );
+    assert!(
+        paints(cx, handle, "recurring:empty-help"),
+        "the empty state explains detection"
+    );
+    assert!(
+        !paints(cx, handle, "recurring:hint"),
+        "no list hint while the list is empty"
+    );
+}
+
+/// 033 AC1: with series listed, the muted hint line paints above the
+/// list and the empty state is gone.
+#[gpui::test]
+fn list_shows_the_hint(cx: &mut TestAppContext) {
+    let (_s, handle, _shell) = open_recurring(cx, &["monthly"]);
+    assert!(paints(cx, handle, "recurring:list"), "the list paints");
+    assert!(
+        paints(cx, handle, "recurring:hint"),
+        "the hint line above the list paints"
+    );
+    assert!(
+        !paints(cx, handle, "recurring:empty"),
+        "series exist, so the empty state is gone"
     );
 }
