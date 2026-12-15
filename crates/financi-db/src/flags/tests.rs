@@ -18,13 +18,13 @@ use super::{
     list_flags, open_flag_count, set_flag_status,
 };
 
-fn setup() -> (Connection, i64) {
+pub(super) fn setup() -> (Connection, i64) {
     let conn = open_in_memory().unwrap();
     let account = create_account(&conn, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
     (conn, account)
 }
 
-fn add_import(conn: &Connection, account: i64, name: &str) -> i64 {
+pub(super) fn add_import(conn: &Connection, account: i64, name: &str) -> i64 {
     conn.execute(
         "INSERT INTO imports (account_id, parser_id, file_name, imported_at, header_raw,
                               encoding, has_bom, line_ending, trailing_newline, row_count)
@@ -37,7 +37,7 @@ fn add_import(conn: &Connection, account: i64, name: &str) -> i64 {
 
 /// Insert a transaction directly: unit tests control pairing, hiding and
 /// categories by hand instead of running the whole pipeline.
-fn add_txn(
+pub(super) fn add_txn(
     conn: &Connection,
     account: i64,
     import: i64,

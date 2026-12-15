@@ -1,0 +1,162 @@
+{
+  "version": 1,
+  "id": 35,
+  "slug": "detect-custom-flags-and-let-built-in-fla",
+  "title": "Detect custom flags and let built-in flags be switched off",
+  "kind": "feat",
+  "scope": "flags",
+  "priority": 2,
+  "status": "merged",
+  "park_reason": "",
+  "base": "f8109d3e321fe39af76a7ac5ce589d4e48c91a14",
+  "created": 1797325088.5746305,
+  "updated": 1797377137.0338418,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Match enabled custom rules during import detection",
+      "covers": "AC1",
+      "deps": "",
+      "status": "verified",
+      "sha": "46bbf031e7b8ebce68127761246a195c4bd6f6c0",
+      "note": "detect_custom creates per-rule `custom` flags on matching import rows (amount/category+subcategory/merchant/account), disabled rules create none; gate PASS.",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Rescan history for one rule and name rules in the flag list",
+      "covers": "AC2",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "566a84439373cf4aca9af315b31d07f04a7fbbd0",
+      "note": "rescan_flag_rule + FlagRow.rule_name implemented with 3 new tests; gate PASS (fmt, clippy, tests).",
+      "fixes": 0
+    },
+    {
+      "n": 3,
+      "title": "Add on/off settings for the built-in flag kinds",
+      "covers": "AC3",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "83932ff497fa97ec0b66eb053209a52b995efbbf",
+      "note": "Built-in kind on/off settings (`flags.\u003ckind\u003e.enabled`, default on) gate `detect_kinds` for import and backfill; both packet tests pass, gate PASS (format, lint, test).",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 7,
+    "cost_usd": 0,
+    "secs": 7198.924918445,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1797325088.5764406,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1797325088.6260724,
+      "kind": "doc",
+      "msg": "imported plan (3 tasks)"
+    },
+    {
+      "ts": 1797325088.6296265,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1797369937.0386329,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1797371939.8134687,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1797371949.3205786,
+      "task": 1,
+      "kind": "commit",
+      "msg": "46bbf031 3 files changed, 195 insertions(+), 6 deletions(-)"
+    },
+    {
+      "ts": 1797372797.7710836,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1797372806.8999343,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1797373458.4590175,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1797373465.447702,
+      "task": 2,
+      "kind": "commit",
+      "msg": "566a8443 3 files changed, 96 insertions(+), 2 deletions(-)"
+    },
+    {
+      "ts": 1797374143.7496471,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1797374162.9477658,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1797376698.8705401,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1797376708.9995515,
+      "task": 3,
+      "kind": "commit",
+      "msg": "83932ff4 3 files changed, 96 insertions(+), 7 deletions(-)"
+    },
+    {
+      "ts": 1797376959.4285374,
+      "task": 3,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1797376963.6736202,
+      "task": 3,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1797376963.6764762,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1797377125.3843627,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1797377137.0352225,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

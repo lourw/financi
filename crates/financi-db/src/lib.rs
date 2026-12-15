@@ -29,7 +29,8 @@ pub use flag_rules::{delete_flag_rule, set_flag_rule_enabled, update_flag_rule};
 
 pub mod flags;
 pub use flags::{
-    FlagRow, detect_all_flags, detect_flags, list_flags, open_flag_count, set_flag_status,
+    BUILTIN_KINDS, FlagRow, builtin_flag_enabled, detect_all_flags, detect_flags, list_flags,
+    open_flag_count, rescan_flag_rule, set_builtin_flag_enabled, set_flag_status,
 };
 
 pub mod forecast;

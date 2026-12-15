@@ -9,7 +9,8 @@
 //!   category's median when the merchant has fewer than 3;
 //! - `new_merchant`: the cleaned merchant name's first appearance;
 //! - `fx_fee`: a currency other than the account's, or a description
-//!   matching one of `flags.fee_keywords` (case-insensitive).
+//!   matching one of `flags.fee_keywords` (case-insensitive);
+//! - `custom`: one per enabled `flag_rules` row the expense matches (035).
 //!
 //! [`detect_all_flags`] runs once on upgrade over the last 90 days, but
 //! only for `large` and `fx_fee`: `new_merchant` flags come exclusively
@@ -26,6 +27,7 @@
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, ToSql, params};
 
+use crate::flag_rules::{self, FlagRule};
 use crate::settings;
 use crate::{DbError, Result};
 
@@ -41,10 +43,34 @@ pub const DEFAULT_FEE_KEYWORDS: &str =
 /// `settings` key: recorded once the upgrade backfill has run (AC4).
 pub const BACKFILLED_KEY: &str = "flags.backfilled";
 
+/// The built-in kinds switchable in settings (AC3), each stored under
+/// `flags.<kind>.enabled`.
+pub const BUILTIN_KINDS: [&str; 3] = ["large", "new_merchant", "fx_fee"];
+
+/// Whether built-in kind `kind` is enabled: on unless its
+/// `flags.<kind>.enabled` setting is exactly `"0"`.
+pub fn builtin_flag_enabled(conn: &Connection, kind: &str) -> Result<bool> {
+    let stored = settings::get(conn, &format!("flags.{kind}.enabled"))?;
+    Ok(stored.is_none_or(|v| v != "0"))
+}
+
+/// Switch built-in kind `kind` on or off (AC3); refuses unknown kinds.
+pub fn set_builtin_flag_enabled(conn: &Connection, kind: &str, on: bool) -> Result<()> {
+    if !BUILTIN_KINDS.contains(&kind) {
+        let msg = format!("unknown built-in flag kind {kind}");
+        return Err(DbError::InvalidFlagRule(msg));
+    }
+    let value = if on { "1" } else { "0" };
+    settings::set(conn, &format!("flags.{kind}.enabled"), value)
+}
+
 /// The thresholds, read from `settings` per detection run.
 struct Thresholds {
     large_multiple: f64,
     fee_keywords: Vec<String>,
+    large_on: bool,
+    new_merchant_on: bool,
+    fx_fee_on: bool,
 }
 
 fn thresholds(conn: &Connection) -> Result<Thresholds> {
@@ -62,6 +88,9 @@ fn thresholds(conn: &Connection) -> Result<Thresholds> {
     Ok(Thresholds {
         large_multiple,
         fee_keywords,
+        large_on: builtin_flag_enabled(conn, "large")?,
+        new_merchant_on: builtin_flag_enabled(conn, "new_merchant")?,
+        fx_fee_on: builtin_flag_enabled(conn, "fx_fee")?,
     })
 }
 
@@ -74,6 +103,7 @@ struct Candidate {
     original_currency: Option<String>,
     account_currency: String,
     category_id: Option<i64>,
+    account_id: i64,
 }
 
 /// Rows flags may attach to: not hidden, not a paired transfer, not
@@ -88,7 +118,9 @@ const FLAGABLE: &str = "t.hidden = 0 AND t.transfer_pair_id IS NULL \
 pub fn detect_flags(conn: &Connection, import_id: i64) -> Result<usize> {
     let limits = thresholds(conn)?;
     let candidates = candidates_where(conn, "t.import_id = ?1", params![import_id])?;
-    detect_kinds(conn, &candidates, &limits, true)
+    let created = detect_kinds(conn, &candidates, &limits, true)?;
+    let rules = flag_rules::list_flag_rules(conn)?;
+    Ok(created + detect_custom(conn, &candidates, &rules)?)
 }
 
 /// One-time upgrade backfill (AC4): `large` and `fx_fee` flags over rows
@@ -130,7 +162,7 @@ fn candidates_where(
 ) -> Result<Vec<Candidate>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT t.id, t.merchant, t.description_raw, t.amount_cents,
-                t.original_currency, a.currency, t.category_id
+                t.original_currency, a.currency, t.category_id, t.account_id
            FROM transactions t
            JOIN accounts a ON a.id = t.account_id
           WHERE {filter} AND {FLAGABLE}
@@ -146,14 +178,16 @@ fn candidates_where(
                 original_currency: r.get(4)?,
                 account_currency: r.get(5)?,
                 category_id: r.get(6)?,
+                account_id: r.get(7)?,
             })
         })?
         .collect::<Result<Vec<_>, rusqlite::Error>>()?;
     Ok(candidates)
 }
 
-/// Flag each candidate: `fx_fee` and `large` always; `new_merchant` only
-/// when `new_merchants` (the upgrade backfill never creates them).
+/// Flag each candidate: `fx_fee`, `new_merchant` and `large` only while
+/// their settings switch is on (AC3); `new_merchant` also only when
+/// `new_merchants` (the upgrade backfill never creates them).
 fn detect_kinds(
     conn: &Connection,
     candidates: &[Candidate],
@@ -162,10 +196,13 @@ fn detect_kinds(
 ) -> Result<usize> {
     let mut created = 0;
     for row in candidates {
-        if let Some(detail) = fx_fee_detail(row, limits) {
+        if limits.fx_fee_on
+            && let Some(detail) = fx_fee_detail(row, limits)
+        {
             created += insert_flag(conn, row.id, "fx_fee", &detail)?;
         }
         if new_merchants
+            && limits.new_merchant_on
             && let Some(name) = row.merchant.as_deref().filter(|m| !m.trim().is_empty())
         {
             let prior: Option<i64> = conn
@@ -184,7 +221,9 @@ fn detect_kinds(
                 )?;
             }
         }
-        if let Some(detail) = large_detail(conn, row, limits)? {
+        if limits.large_on
+            && let Some(detail) = large_detail(conn, row, limits)?
+        {
             created += insert_flag(conn, row.id, "large", &detail)?;
         }
     }
@@ -297,6 +336,85 @@ fn insert_flag(conn: &Connection, transaction_id: i64, kind: &str, detail: &str)
     Ok(inserted)
 }
 
+/// `custom` flag insert recording which rule fired (035).
+fn insert_rule_flag(conn: &Connection, txn: i64, rule: i64, detail: &str) -> Result<usize> {
+    let inserted = conn.execute(
+        "INSERT INTO flags (transaction_id, kind, rule_id, detail) VALUES (?1, 'custom', ?2, ?3)
+         ON CONFLICT DO NOTHING",
+        params![txn, rule, detail],
+    )?;
+    Ok(inserted)
+}
+
+/// Rule amount text: cents → `$500.00`, sign-free (flow-independent).
+fn units(cents: i64) -> String {
+    format!("${}.{:02}", cents / 100, cents % 100)
+}
+
+/// Whether `row` matches `rule`: magnitude over the minimum, in the rule's
+/// category or a direct subcategory when set, merchant (raw description
+/// when there is none) containing the pattern case-insensitively when set,
+/// and on the rule's account when set.
+fn rule_matches(conn: &Connection, rule: &FlagRule, row: &Candidate) -> Result<bool> {
+    if row.amount_cents.abs() <= rule.min_amount_cents {
+        return Ok(false);
+    }
+    if let Some(cat) = rule.category_id {
+        let Some(row_cat) = row.category_id else {
+            return Ok(false);
+        };
+        let hit: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM categories WHERE id = ?1 AND (id = ?2 OR parent_id = ?2)",
+                params![row_cat, cat],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if hit.is_none() {
+            return Ok(false);
+        }
+    }
+    if let Some(p) = &rule.merchant_pattern {
+        let hay = row.merchant.as_deref().unwrap_or(&row.description);
+        if !hay.to_lowercase().contains(&p.to_lowercase()) {
+            return Ok(false);
+        }
+    }
+    Ok(rule.account_id.is_none_or(|acct| row.account_id == acct))
+}
+
+/// One `custom` flag per (enabled rule, matching candidate) pair (035 AC1);
+/// idempotent via the `(transaction_id, 'custom', rule_id)` conflict key.
+fn detect_custom(conn: &Connection, candidates: &[Candidate], rules: &[FlagRule]) -> Result<usize> {
+    let mut created = 0;
+    for rule in rules.iter().filter(|r| r.enabled) {
+        let detail = format!("Over {}", units(rule.min_amount_cents));
+        for row in candidates {
+            if rule_matches(conn, rule, row)? {
+                created += insert_rule_flag(conn, row.id, rule.id, &detail)?;
+            }
+        }
+    }
+    Ok(created)
+}
+
+/// Re-apply one rule to all of history (035 AC2): flags every flaggable
+/// transaction the rule matches and returns how many flags were created.
+/// Idempotent like [`detect_custom`], and a dismissed flag is never
+/// recreated (the conflict key covers every status). Unknown ids error;
+/// a disabled rule creates nothing.
+pub fn rescan_flag_rule(conn: &Connection, rule_id: i64) -> Result<usize> {
+    let rule = flag_rules::list_flag_rules(conn)?
+        .into_iter()
+        .find(|r| r.id == rule_id)
+        .ok_or_else(|| DbError::InvalidFlagRule(format!("unknown flag rule {rule_id}")))?;
+    if !rule.enabled {
+        return Ok(0);
+    }
+    let candidates = candidates_where(conn, "1 = ?1", params![1])?;
+    detect_custom(conn, &candidates, std::slice::from_ref(&rule))
+}
+
 /// One row of the flags list (AC5): the flag joined to the transaction
 /// fields the page renders.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -315,6 +433,8 @@ pub struct FlagRow {
     pub detail: Option<String>,
     /// `open`, `dismissed` or `confirmed`.
     pub status: String,
+    /// The rule's name for `custom` flags (035 AC2); `None` for built-ins.
+    pub rule_name: Option<String>,
 }
 
 /// Flags joined to their transactions, newest posted date first (newer
@@ -323,11 +443,12 @@ pub struct FlagRow {
 pub fn list_flags(conn: &Connection, status: Option<&str>) -> Result<Vec<FlagRow>> {
     let mut stmt = conn.prepare(
         "SELECT f.id, f.transaction_id, t.posted_date, t.merchant, t.amount_cents,
-                i.name || ' · ' || a.name, f.kind, f.detail, f.status
+                i.name || ' · ' || a.name, f.kind, f.detail, f.status, r.name
            FROM flags f
            JOIN transactions t ON t.id = f.transaction_id
            JOIN accounts a ON a.id = t.account_id
            JOIN institutions i ON i.id = a.institution_id
+           LEFT JOIN flag_rules r ON r.id = f.rule_id
           WHERE (?1 IS NULL OR f.status = ?1)
           ORDER BY t.posted_date DESC, f.id DESC",
     )?;
@@ -342,6 +463,7 @@ pub fn list_flags(conn: &Connection, status: Option<&str>) -> Result<Vec<FlagRow
             kind: r.get(6)?,
             detail: r.get(7)?,
             status: r.get(8)?,
+            rule_name: r.get(9)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -372,5 +494,7 @@ pub fn open_flag_count(conn: &Connection) -> Result<usize> {
     Ok(n as usize)
 }
 
+#[cfg(test)]
+mod custom_tests;
 #[cfg(test)]
 mod tests;
