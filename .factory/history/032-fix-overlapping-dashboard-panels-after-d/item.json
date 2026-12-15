@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "id": 32,
+  "slug": "fix-overlapping-dashboard-panels-after-d",
+  "title": "Fix overlapping dashboard panels after dropping one on another",
+  "kind": "fix",
+  "scope": "dashboard",
+  "priority": 1,
+  "status": "merged",
+  "park_reason": "",
+  "base": "2ec69dbc1a77dd0394bec1182ec0e44174d64f83",
+  "created": 1797324789.2280848,
+  "updated": 1797335085.4403298,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Grow a dashboard row to its panels' minimum after a panel move",
+      "covers": "AC1,AC2",
+      "deps": "",
+      "status": "verified",
+      "sha": "fe42daf2e6b0969d198921caabf6e2bdef5d0de7",
+      "note": "apply_row_resize non-drag branch now raises rows to subtree_min; regression test + docs added; gate PASS (fmt, lint, test).",
+      "fixes": 1
+    }
+  ],
+  "usage": {
+    "runs": 4,
+    "cost_usd": 0,
+    "secs": 7791.608570468,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1797324789.229751,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1797324789.253212,
+      "kind": "doc",
+      "msg": "imported plan (1 tasks)"
+    },
+    {
+      "ts": 1797324789.2565546,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1797327293.4023647,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1797333183.8640559,
+      "task": 1,
+      "kind": "task",
+      "msg": "failed: previous attempt ran out of budget before finishing (no STATUS block); continue from the uncommitted changes, don't restart."
+    },
+    {
+      "ts": 1797333511.161685,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1797333521.3224769,
+      "task": 1,
+      "kind": "commit",
+      "msg": "fe42daf2 3 files changed, 131 insertions(+), 8 deletions(-)"
+    },
+    {
+      "ts": 1797334937.73522,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1797334949.8845506,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1797334949.8873026,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1797335078.2235906,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1797335085.4415703,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

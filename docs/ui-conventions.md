@@ -377,6 +377,8 @@ instead of squeezing anything. Panels keep the `Panel` look; the title row is th
 drag handle (`cursor_grab`): dragging a panel onto another panel's title
 tabs them (a `text_xs` tab strip appears in the frame — tabs only when a
 group holds two or more panels), and onto its content half splits it. A
+content drop that stacks panels in a row grows the row to fit them (032)
+— the page grows with it and the rows below keep their heights. A
 row holds at most three panels: an edge drop that would add a fourth is
 refused (no drop indicator), and while a panel is being dragged a
 "Drop here for a new row" zone pins to the bottom of the dock

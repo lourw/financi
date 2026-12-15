@@ -412,6 +412,97 @@ fn dropping_a_title_on_a_panels_right_half_moves_it_there(cx: &mut TestAppContex
     );
 }
 
+/// 032 AC1 + AC2: dropping the Summary title on the Chart panel's
+/// bottom half stacks the two in the top row — the row grows to at
+/// least their summed minimum frame heights (the scroll content grows
+/// with it, the row below keeps its height) and no two panel frames
+/// overlap.
+#[gpui::test]
+fn stacking_a_panel_in_a_row_grows_the_row(cx: &mut TestAppContext) {
+    let (handle, shell) = open_dashboard_for_geometry(cx, 1200., 720.);
+    settle(cx, handle);
+    let table_before = bounds(cx, handle, "panel:table");
+
+    let summary_title = bounds(cx, handle, "dashboard:title:summary");
+    let chart = bounds(cx, handle, "panel:chart");
+    drag(
+        cx,
+        handle,
+        point(
+            px(f32::from(summary_title.origin.x) + 60.),
+            px(f32::from(summary_title.origin.y) + 8.),
+        ),
+        point(
+            px(f32::from(chart.origin.x) + f32::from(chart.size.width) * 0.5),
+            px(f32::from(chart.origin.y) + f32::from(chart.size.height) * 0.8),
+        ),
+        12,
+    );
+    settle(cx, handle);
+
+    // AC1: every panel is a frame clearing its minimum height, and no
+    // two frames intersect (shared edges may touch within a pixel).
+    let names = ["chart", "stacked", "summary", "table", "forecast"];
+    let mut frames = Vec::new();
+    for name in names {
+        let b = bounds(cx, handle, format!("panel:{name}"));
+        let floor = f32::from(panel_min(name).1) + 2. * f32::from(DOCK_GUTTER) - 1.;
+        assert!(
+            f32::from(b.size.height) >= floor,
+            "the {name} panel clears its minimum height\n{b:?}"
+        );
+        frames.push((name, b));
+    }
+    for i in 0..frames.len() {
+        for j in (i + 1)..frames.len() {
+            let (na, a) = &frames[i];
+            let (nb, b) = &frames[j];
+            let x = (f32::from(a.origin.x + a.size.width)
+                .min(f32::from(b.origin.x + b.size.width))
+                - f32::from(a.origin.x).max(f32::from(b.origin.x)))
+            .max(0.);
+            let y = (f32::from(a.origin.y + a.size.height)
+                .min(f32::from(b.origin.y + b.size.height))
+                - f32::from(a.origin.y).max(f32::from(b.origin.y)))
+            .max(0.);
+            assert!(
+                x <= 1. || y <= 1.,
+                "the {na} and {nb} frames overlap\n{na}: {a:?}\n{nb}: {b:?}"
+            );
+        }
+    }
+
+    // AC2: the stacked row is at least the sum of the two panels'
+    // minimum frame heights, the scroll content grew by the
+    // difference, and the rows below kept their heights.
+    let heights = cx.update(|cx| dash(cx, &shell).read(cx).dock_row_heights.clone());
+    assert_eq!(heights.len(), 3, "the row stack kept its rows");
+    let min_stack = 2. * (f32::from(panel_min("chart").1) + 2. * f32::from(DOCK_GUTTER));
+    assert!(
+        f32::from(heights[0]) >= min_stack - 1.,
+        "the row holding Chart and Summary fits both minimums\nheights: {heights:?}"
+    );
+    let viewport =
+        f32::from(cx.update(|cx| dash(cx, &shell).read(cx).dock_scroll.bounds().size.height));
+    let share = viewport / 3.;
+    for h in heights.iter().skip(1) {
+        assert!(
+            f32::from(*h) >= share - 1.,
+            "the row below the stacked one kept its height\nheights: {heights:?}"
+        );
+    }
+    let total: f32 = heights.iter().map(|h| f32::from(*h)).sum();
+    assert!(
+        total >= viewport + min_stack - share - 4.,
+        "the page grew past the viewport by the row's growth: {total} vs {viewport}"
+    );
+    let table_after = bounds(cx, handle, "panel:table");
+    assert!(
+        (f32::from(table_after.size.height) - f32::from(table_before.size.height)).abs() < 2.,
+        "the row below kept its height\nbefore: {table_before:?}\nafter: {table_after:?}"
+    );
+}
+
 /// 3.102 AC2: dragging a row's bottom divider changes only that row's
 /// height — the row below keeps its own (pushed down by the move, so
 /// the page grows), and dragging up stops at the row's tallest panel

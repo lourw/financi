@@ -728,8 +728,11 @@ pub(in crate::ui) fn clamp_min_sizes(area: &Entity<DockArea>, window: &mut Windo
 /// reports a live drag on the row divider, each difference moves the
 /// dragged row only (clamped at its tallest panel's minimum); the rows
 /// below keep their saved heights. Every other edit — a panel move, a
-/// restored layout — is authoritative, and its sizes are adopted as
-/// they are. Called deferred, like [`clamp_min_sizes`], and before it.
+/// restored layout — is authoritative, and its sizes are adopted after
+/// every row is raised to at least its [`subtree_min`]: a move that
+/// stacked panels into a row grows the row (and the page) instead of
+/// letting the frames overflow it (032). Called deferred, like
+/// [`clamp_min_sizes`], and before it.
 pub(in crate::ui) fn apply_row_resize(
     area: &Entity<DockArea>,
     page: &WeakEntity<DashboardState>,
@@ -737,7 +740,7 @@ pub(in crate::ui) fn apply_row_resize(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (node, cur, mins) = {
+    let (node, mut cur, mins, measured) = {
         let a = area.read(cx);
         let Some(tree) = a.layout(DockPlacement::Center) else {
             return;
@@ -751,21 +754,45 @@ pub(in crate::ui) fn apply_row_resize(
         else {
             return;
         };
-        // Only the row stack — and only once base has measured it;
-        // unmeasured slots are the flex halves, nothing to fold yet.
-        if !matches!(axis, Axis::Vertical) || sizes.iter().any(|s| s.is_none()) {
+        // Only the row stack. An unmeasured split is still the flex
+        // halves of the viewport; those shares are read below so the
+        // minimums apply even before base measures (032).
+        if !matches!(axis, Axis::Vertical) {
             return;
         }
+        let measured = !sizes.iter().any(|s| s.is_none());
         let cur: Vec<Pixels> = sizes.iter().map(|s| s.unwrap_or_default()).collect();
         let mins: Vec<Pixels> = children
             .iter()
             .map(|c| subtree_min(c, Axis::Vertical, a, cx))
             .collect();
-        (root.id(), cur, mins)
+        (root.id(), cur, mins, measured)
     };
     let saved: Vec<Pixels> = page
         .read_with(cx, |s, _| s.dock_row_heights.clone())
         .unwrap_or_default();
+    if !measured {
+        // A page still flexing (no saved heights) is laid out by flex,
+        // which respects the frames' minimums itself: startup and a
+        // layout reset leave it alone (020 AC3). With heights, the
+        // split describes them — the saved rows, or the viewport's
+        // equal shares when the row count just changed — so the
+        // minimums below still apply to an unmeasured split (032).
+        if saved.is_empty() {
+            return;
+        }
+        if saved.len() == cur.len() {
+            cur = saved.clone();
+        } else {
+            let viewport = page
+                .read_with(cx, |s, _| s.dock_scroll.bounds().size.height)
+                .unwrap_or_default();
+            if viewport <= px(0.) {
+                return;
+            }
+            cur = vec![viewport / cur.len() as f32; cur.len()];
+        }
+    }
     let next: Vec<Pixels> = if dragged && saved.len() == cur.len() {
         let mut next = saved.clone();
         fold_row_drag(&mut next, &cur, &mins);
@@ -781,7 +808,10 @@ pub(in crate::ui) fn apply_row_resize(
         fold_row_drag(&mut base, &cur, &mins);
         base
     } else {
-        cur
+        // A panel move is authoritative, but a row it stacked panels
+        // into can sit under their summed minimum: raise every row to
+        // its minimum and let the page grow (032).
+        cur.iter().zip(&mins).map(|(c, m)| (*c).max(*m)).collect()
     };
     if next == saved {
         return;
