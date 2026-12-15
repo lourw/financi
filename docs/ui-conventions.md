@@ -515,18 +515,18 @@ on the still-selected parent — the name field clears, stays focused, and
 Enter submits the next name, so subcategories go in a row (3.51, 3.96).
 Its Rules section is a `DataList` of the category's
 rules (a category's include its subcategories'; "No rules for this
-category yet" when empty). The add-rule form (3.103) is the 3.48
-editor's two-line `InlineForm` shape, so adding and editing look
-alike: "Pattern" labelled at full width over the input, then a
-label-less controls line — the regex `Switch` at the left, the
-"Subcategory…" `Select` when a parent is selected, and the live match
-summary and **Add rule** right-aligned (no `control_slot`;
-`items_center` lines the controls up). While the pattern is non-empty
-a compact heading-less `DataList` previews up to 8 matching
-transactions under the form — Date, Merchant (ellipsized, full
+category yet" when empty). The add-rule form (3.103) is one centred
+`InlineForm` line: the pattern input flexing at the left (no
+"Pattern" label above it), then a label-less run — the regex
+`Switch`, the "Subcategory…" `Select` when a parent is selected,
+and **Add rule** at the right (no `control_slot`; `items_center`
+lines the controls up; a compact 10 px vertical padding keeps the
+row inside 56 px). While the pattern is non-empty the live
+match summary "Matches N transactions · M would move here" shows on
+its own line under the form, above a compact heading-less `DataList`
+of up to 8 matching transactions — Date, Merchant (ellipsized, full
 description in a tooltip), Amount, with a muted "kept by `PATTERN`"
-or "locked" tag after the amount — under the summary "Matches N
-transactions · M would move here"; "No transactions match" when
+or "locked" tag after the amount; "No transactions match" when
 empty, nothing at all for an empty pattern, the query reruns 150 ms
 after the last keystroke (latest wins), and an invalid regex shows
 the error text in place of the rows.
@@ -562,6 +562,8 @@ and Amount (right, 110 px) — newest first, capped at 200 rows, hidden
 rows excluded; it reloads with every data refresh like the Rules
 matches panel (rows stay on screen until the answer lands); the region
 is omitted entirely when there is nothing to list (no empty-state row).
+Rules keeps the larger share of the panel's remaining height — the
+two sections grow 3:2 (~60 % / ~40 %) with zero basis (30 T2).
 
 **Rules.** `PageHeader` ("N rules · M unused", **New rule** opening the
 add-rule row in place). `FilterRow`: Search ("Search rules or

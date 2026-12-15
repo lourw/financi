@@ -173,9 +173,10 @@ impl Render for CategoriesPage {
             })
             .unwrap_or_default();
 
-        // 3.103: the add form's match summary, in the form's second line at
-        // the right; while a row's editor is open the preview belongs to it
-        // (like `rule_error`), so the add form shows nothing.
+        // 3.103: the add form's match summary, on its own line under the
+        // row while a pattern is typed; while a row's editor is open the
+        // preview belongs to it (like `rule_error`), so the add form shows
+        // nothing.
         let add_summary = rp
             .pattern_preview
             .clone()
@@ -555,11 +556,13 @@ impl Render for CategoriesPage {
                     // category picker when the selection names the target
                     // (a subcategory); a parent picks among its own
                     // children instead. 3.51: with Organize and Delete
-                    // gone, Rules starts right under the title divider
-                    // and takes the panel's remaining height.
+                    // gone, Rules starts right under the title divider,
+                    // and takes ~60 % of what is left (30 T2: grow 3:2
+                    // against the Transactions section, zero basis).
                     .child(
                         v_flex()
-                            .flex_1()
+                            .flex_grow(3.)
+                            .flex_basis(px(0.))
                             .min_h_0()
                             .gap_2()
                             .debug_selector(|| "cat:rules-section".into())
@@ -576,20 +579,19 @@ impl Render for CategoriesPage {
                                         .child("Add a subcategory first"),
                                 )
                             })
-                            // Add-rule form (3.103): the 3.48 editor's
-                            // shape — a two-line bordered `inline_form`.
-                            // Line 1 is the "Pattern" label over the full
-                            // width input; line 2 is one `items_center`
-                            // row of the controls with no labels: the
-                            // regex switch at the left, then the
-                            // subcategory picker when the selection is a
-                            // parent (3.53's rules unchanged: a
-                            // subcategory selection adds no picker — the
-                            // form targets it), and the match summary and
-                            // Add rule pushed right. `items_center` lines
-                            // the controls up on its own — no 3.42
-                            // `control_slot`. The live preview sits under
-                            // the form. The pattern input, the regex
+                            // Add-rule form (3.103): one centred line —
+                            // the pattern input flexing at the left (no
+                            // "Pattern" label above it), then the regex
+                            // switch, the subcategory picker when the
+                            // selection is a parent (3.53's rules
+                            // unchanged: a subcategory selection adds no
+                            // picker — the form targets it), and Add rule
+                            // at the right. `items_center` overrides the
+                            // `inline_form`'s `items_end` and lines the
+                            // controls up — no 3.42 `control_slot`. The
+                            // match summary shows on its own line under
+                            // the row while a pattern is typed, then the
+                            // live preview. The pattern input, the regex
                             // switch and the pending flag are the Rules
                             // page's — the same add flow the Rules page
                             // drives (3.80/3.81).
@@ -597,126 +599,82 @@ impl Render for CategoriesPage {
                                 section
                                     .child(
                                         inline_form(cx)
+                                            .items_center()
+                                            // 030: compact vertical padding
+                                            // keeps the one-line row inside
+                                            // 56 px.
+                                            .py(px(10.))
                                             .debug_selector(|| "cat:add-rule-row".into())
                                             .child(
-                                                v_flex()
-                                                    .w_full()
-                                                    .gap_2()
-                                                    // Line 1: the label
-                                                    // over the input, at
-                                                    // the form's full
-                                                    // width.
-                                                    .child(
-                                                        v_flex()
-                                                            .gap_1()
-                                                            .child(field_label(muted, "Pattern"))
-                                                            .child(
-                                                                div().w_full().debug_selector(
-                                                                    || {
-                                                                        "cat:pattern-input:add"
-                                                                            .into()
-                                                                    },
-                                                                ).child(Input::new(
-                                                                    &rule_pattern,
-                                                                )),
-                                                            ),
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .debug_selector(
+                                                        || "cat:pattern-input:add".into(),
                                                     )
-                                                    // Line 2: the
-                                                    // controls, no
-                                                    // labels.
+                                                    .child(Input::new(&rule_pattern)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    // 3.42's probe selector:
+                                                    // the alignment test
+                                                    // measures the switch
+                                                    // itself, not the row.
+                                                    .debug_selector(|| "cat:switch:add".into())
                                                     .child(
-                                                        h_flex()
-                                                            .w_full()
-                                                            .gap_2()
-                                                            .items_center()
-                                                            .child(
-                                                                div()
-                                                                    .flex_shrink_0()
-                                                                    // 3.42's probe selector:
-                                                                    // the alignment test
-                                                                    // measures the switch
-                                                                    // itself, not the row.
-                                                                    .debug_selector(|| {
-                                                                        "cat:switch:add".into()
-                                                                    })
-                                                                    .child(
-                                                                        Switch::new("rule-regex")
-                                                                            .label("regex")
-                                                                            .checked(rule_regex)
-                                                                            // 3.103: a toggle
-                                                                            // re-runs the
-                                                                            // preview at once.
-                                                                            .on_click({
-                                                                                let page =
-                                                                                    self
-                                                                                        .rules_page
-                                                                                        .clone();
-                                                                                move |
-                                                                                    checked: &bool,
-                                                                                    _,
-                                                                                    cx| {
-                                                                                    page.update(
-                                                                                        cx,
-                                                                                        |p, cx| {
-                                                                                            p.rule_regex =
-                                                                                                *checked;
-                                                                                            p.run_pattern_preview(cx);
-                                                                                            cx.notify();
-                                                                                        },
-                                                                                    );
-                                                                                }
-                                                                            }),
-                                                                    ),
-                                                            )
-                                                            .children(sub_picker)
-                                                            .child(
-                                                                h_flex()
-                                                                    .ml_auto()
-                                                                    .min_w_0()
-                                                                    .gap_2()
-                                                                    .items_center()
-                                                                    .children(add_summary)
-                                                                    .child(
-                                                                        Button::new("add-rule")
-                                                                            .label("Add rule")
-                                                                            .primary()
-                                                                            .flex_shrink_0()
-                                                                            // 3.42: the alignment test measures its centre.
-                                                                            .debug_selector(|| {
-                                                                                "cat:add-rule-btn:add"
-                                                                                    .into()
-                                                                            })
-                                                                            // 3.40: loading + disabled while the add runs.
-                                                                            .loading(add_pending)
-                                                                            .disabled(add_pending)
-                                                                            .on_click(cx.listener(
-                                                                                |this,
-                                                                                _,
-                                                                                window,
-                                                                                cx| {
-                                                                                    if let Some(
-                                                                                        shell,
-                                                                                    ) =
-                                                                                        this.shell
-                                                                                            .upgrade()
-                                                                                    {
-                                                                                        shell.update(
-                                                                                            cx,
-                                                                                            |shell,
-                                                                                             cx| {
-                                                                                                shell.add_rule_to_selected(
-                                                                                                    window, cx,
-                                                                                                );
-                                                                                            },
-                                                                                        );
-                                                                                    }
-                                                                                },
-                                                                            )),
-                                                                    ),
-                                                            ),
+                                                        Switch::new("rule-regex")
+                                                            .label("regex")
+                                                            .checked(rule_regex)
+                                                            // 3.103: a toggle
+                                                            // re-runs the
+                                                            // preview at once.
+                                                            .on_click({
+                                                                let page =
+                                                                    self.rules_page.clone();
+                                                                move |checked: &bool, _, cx| {
+                                                                    page.update(cx, |p, cx| {
+                                                                        p.rule_regex = *checked;
+                                                                        p.run_pattern_preview(cx);
+                                                                        cx.notify();
+                                                                    });
+                                                                }
+                                                            }),
                                                     ),
+                                            )
+                                            .children(sub_picker)
+                                            .child(
+                                                Button::new("add-rule")
+                                                    .label("Add rule")
+                                                    .primary()
+                                                    .flex_shrink_0()
+                                                    // 3.42: the alignment test measures its centre.
+                                                    .debug_selector(|| {
+                                                        "cat:add-rule-btn:add".into()
+                                                    })
+                                                    // 3.40: loading + disabled while the add runs.
+                                                    .loading(add_pending)
+                                                    .disabled(add_pending)
+                                                    .on_click(cx.listener(
+                                                        |this, _, window, cx| {
+                                                            if let Some(shell) =
+                                                                this.shell.upgrade()
+                                                            {
+                                                                shell.update(cx, |shell, cx| {
+                                                                    shell.add_rule_to_selected(
+                                                                        window, cx,
+                                                                    );
+                                                                });
+                                                            }
+                                                        },
+                                                    )),
                                             ),
                                     )
+                                    // The summary on its own line under
+                                    // the row, only while a pattern is
+                                    // typed (`add_summary` is `None`
+                                    // otherwise), then the live preview.
+                                    .children(add_summary)
                                     .child(add_preview)
                             })
                             .children(
@@ -985,7 +943,8 @@ impl Render for CategoriesPage {
                         let rows = self.cat_txns.clone();
                         panel.child(
                             v_flex()
-                                .flex_1()
+                                .flex_grow(2.)
+                                .flex_basis(px(0.))
                                 .min_h_0()
                                 .gap_2()
                                 .border_t_1()

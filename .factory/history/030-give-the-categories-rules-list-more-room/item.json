@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "id": 30,
+  "slug": "give-the-categories-rules-list-more-room",
+  "title": "Give the Categories rules list more room with a one-line add-rule form",
+  "kind": "feat",
+  "scope": "categories",
+  "priority": 2,
+  "status": "merged",
+  "park_reason": "",
+  "base": "c0dfd61455b100ad7aeb06a5d716dbef6a6d2f14",
+  "created": 1797324687.440585,
+  "updated": 1797346133.6354342,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Make the Categories add-rule form a single line",
+      "covers": "AC1",
+      "deps": "",
+      "status": "verified",
+      "sha": "c033ace3cce1b0325712971ed20c75aa90122205",
+      "note": "One-line centred add-rule form (54 px, controls centred ≤1 px, summary on its own line); new test + updated labels/layout/preview tests; gate PASS (format, lint, test).",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Give the Rules section the larger share of the detail panel",
+      "covers": "AC2",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "57a0477fe9c3376db42ecd50e9f1697358424e49",
+      "note": "Rules/Transactions detail split 3:2 (flex_grow + zero basis); new layout test red→green, gate PASS.",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 5,
+    "cost_usd": 0,
+    "secs": 6702.700414366,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1797324687.443177,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1797324687.4918778,
+      "kind": "doc",
+      "msg": "imported plan (2 tasks)"
+    },
+    {
+      "ts": 1797324687.4951875,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1797339430.3505926,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1797342888.6963637,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1797342896.7676,
+      "task": 1,
+      "kind": "commit",
+      "msg": "c033ace3 6 files changed, 143 insertions(+), 160 deletions(-)"
+    },
+    {
+      "ts": 1797343769.0281227,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1797343948.3431625,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1797345229.59899,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1797345243.7880194,
+      "task": 2,
+      "kind": "commit",
+      "msg": "57a0477f 3 files changed, 45 insertions(+), 4 deletions(-)"
+    },
+    {
+      "ts": 1797345910.1500163,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1797345923.2839286,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1797345923.286665,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1797346114.396255,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1797346133.6366498,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

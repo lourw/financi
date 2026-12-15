@@ -279,8 +279,9 @@ fn the_categories_page_fits_the_minimum_window(cx: &mut TestAppContext) {
 /// centres within 1 px of the Pattern input, the primary button and the
 /// slot. 3.48: the editor's controls moved to their own label-less line
 /// (no slot, no input beside them), so there the switch centres on Save
-/// and Cancel instead. 3.103: so did the Categories add-rule form's — its
-/// switch centres on the picker and Add rule, with the input above.
+/// and Cancel instead. 3.103: so did the Categories add-rule form's —
+/// its switch centres on the Pattern input, the picker and Add rule
+/// (030: the form is one line, the input among the controls).
 #[gpui::test]
 fn the_regex_switch_lines_up_with_the_rule_fields(cx: &mut TestAppContext) {
     let (handle, shell, rule, _long, _short) = open_long_name_rule_fixture(cx);
@@ -313,10 +314,9 @@ fn the_regex_switch_lines_up_with_the_rule_fields(cx: &mut TestAppContext) {
         }
     };
 
-    // 3.103: the Categories add-rule form is the 3.48 two-line shape: the
-    // switch, the subcategory picker and the primary button share line 2's
-    // centre (`items_center`, no slot), and the Pattern input sits above
-    // them at the form's full width.
+    // The add-rule form is one centred line: the Pattern input, the
+    // switch, the subcategory picker and the primary button all share the
+    // row's centre (`items_center`, no slot).
     let sw = centre(&mut window, "cat:switch:add", "add-rule");
     for (what, sel) in [
         (
@@ -324,6 +324,7 @@ fn the_regex_switch_lines_up_with_the_rule_fields(cx: &mut TestAppContext) {
             "cat:rule-subcategory-select:cat-add",
         ),
         ("the primary button", "cat:add-rule-btn:add"),
+        ("the Pattern input", "cat:pattern-input:add"),
     ] {
         let c = centre(&mut window, sel, "add-rule");
         assert!(
@@ -331,14 +332,6 @@ fn the_regex_switch_lines_up_with_the_rule_fields(cx: &mut TestAppContext) {
             "in the add-rule form {what} centres at y {c}, the regex switch at {sw}",
         );
     }
-    let input = window
-        .debug_bounds("cat:pattern-input:add")
-        .expect("the add-rule form paints the Pattern input");
-    assert!(
-        f32::from(input.bottom()) <= sw,
-        "the Pattern input (bottom {:?}) sits above the controls line (centre {sw})",
-        input.bottom(),
-    );
 
     // The rule editor row (3.48): the switch, Save and Cancel share the
     // controls line, so they share its centre — within 1 px of each other.

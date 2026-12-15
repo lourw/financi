@@ -754,3 +754,34 @@ fn a_system_category_offers_no_delete_button(cx: &mut TestAppContext) {
         "a system category has no Delete button"
     );
 }
+/// The add-rule form is one line (030): the row is at most 56 px tall and
+/// the pattern input, the regex switch and **Add rule** share its centre.
+#[gpui::test]
+fn the_add_rule_form_is_one_line(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| {
+        let drinks =
+            financi_db::categories::create_parent(conn, "Drinks", CategoryKind::Expense).unwrap();
+        financi_db::categories::create_child(conn, drinks, "Coffee").unwrap();
+    });
+    // +1: the system `Transfers` parent from migration 0002.
+    wait_until(cx, "the tree loads", |cx| {
+        shell.read(cx).categories.len() == 2
+    });
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Categories, cx)));
+    select_parent(cx, handle, &shell, "Drinks");
+    draw_frame(cx, handle);
+    let row = bounds(cx, handle, "cat:add-rule-row");
+    assert!(
+        f32::from(row.size.height) <= 56.,
+        "the add-rule form is {} px tall — one line",
+        row.size.height
+    );
+    let btn = centre_y(cx, handle, "cat:add-rule-btn:add");
+    for sel in ["cat:pattern-input:add", "cat:switch:add"] {
+        let y = centre_y(cx, handle, sel);
+        assert!(
+            (y - btn).abs() <= 1.,
+            "{sel} centres at y {y}, the Add rule button at {btn}",
+        );
+    }
+}

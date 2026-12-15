@@ -229,3 +229,39 @@ fn categories_detail_omits_the_transactions_region_when_empty(cx: &mut TestAppCo
         "an empty list omits the region, no empty-state row"
     );
 }
+
+/// 30 T2: with the Transactions region shown, the Rules section gets the
+/// larger share of the detail panel: its height is at least 1.4 × the
+/// Transactions section's height.
+#[gpui::test]
+fn the_rules_section_outweighs_the_transactions_section(cx: &mut TestAppContext) {
+    let mut ids = (0, 0, 0, 0, 0, 0);
+    let (handle, shell) = open_shell(cx, |c| ids = seed_detail_fixture(c));
+    let (parent, child, _parent_row, child_row, _hidden_row, _outside_row) = ids;
+    wait_until(cx, "the tree loads", |cx| {
+        shell
+            .read(cx)
+            .categories
+            .iter()
+            .any(|p| p.id == parent && p.children.iter().any(|c| c.id == child))
+    });
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Categories, cx)));
+    select_parent(cx, handle, &shell, "Drinks");
+    wait_until(cx, "the parent's transactions", |cx| {
+        shell
+            .read(cx)
+            .categories_view
+            .read(cx)
+            .cat_txns
+            .iter()
+            .any(|r| r.id == child_row)
+    });
+    draw_frame(cx, handle);
+    let rules = bounds(cx, handle, "cat:rules-section");
+    let txns = bounds(cx, handle, "cat:txns-section");
+    let (rules_h, txns_h) = (f32::from(rules.size.height), f32::from(txns.size.height));
+    assert!(
+        rules_h >= txns_h * 1.4,
+        "Rules takes the larger share: rules {rules_h:?} vs txns {txns_h:?}"
+    );
+}

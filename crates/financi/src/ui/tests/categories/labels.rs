@@ -61,7 +61,6 @@ fn the_categories_page_labels_its_controls(cx: &mut TestAppContext) {
         "label:New category name",
         "label:Category type",
         "label:Rules",
-        "label:Pattern",
         // 3.103: the add-rule form's picker is label-less (3.48 line 2);
         // it reads by its placeholder.
         "label:Subcategory…",
@@ -78,6 +77,9 @@ fn the_categories_page_labels_its_controls(cx: &mut TestAppContext) {
         "label:Organize",
         "label:New subcategory name",
         "label:Move to category",
+        // 030: the one-line add-rule form dropped the "Pattern" label
+        // above its input.
+        "label:Pattern",
     ] {
         assert!(
             !paints(cx, handle, sel),
@@ -164,10 +166,11 @@ fn the_categories_page_labels_its_controls(cx: &mut TestAppContext) {
         "Cancel closes the Move form"
     );
     // 3.53: under a subcategory the add-rule row drops its picker — the
-    // selection itself names where the rule goes.
+    // selection itself names where the rule goes. 030: the one-line form
+    // carries no pattern label at all.
     assert!(
-        paints(cx, handle, "label:Pattern"),
-        "the add-rule row keeps its pattern label under a subcategory"
+        !paints(cx, handle, "label:Pattern"),
+        "the add-rule row has no pattern label under a subcategory"
     );
     assert!(
         !paints(cx, handle, "label:Subcategory"),

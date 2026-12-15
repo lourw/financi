@@ -124,7 +124,7 @@ fn typing_a_pattern_previews_the_matching_rows(cx: &mut TestAppContext) {
     draw_frame(cx, handle);
     assert!(
         paints(cx, handle, "cat:add-rule-preview"),
-        "the form's second line carries the summary"
+        "the summary shows on its own line under the row"
     );
     assert!(
         paints(cx, handle, "cat:preview-list"),
