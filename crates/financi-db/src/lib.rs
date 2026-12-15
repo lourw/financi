@@ -23,6 +23,10 @@ pub mod categories;
 
 pub mod export;
 
+pub mod flag_rules;
+pub use flag_rules::{FlagRule, NewFlagRule, create_flag_rule, list_flag_rules};
+pub use flag_rules::{delete_flag_rule, set_flag_rule_enabled, update_flag_rule};
+
 pub mod flags;
 pub use flags::{
     FlagRow, detect_all_flags, detect_flags, list_flags, open_flag_count, set_flag_status,
@@ -158,6 +162,8 @@ pub enum DbError {
     UnknownTransaction(i64),
     #[error("no flag with id {0}")]
     UnknownFlag(i64),
+    #[error("{0}")]
+    InvalidFlagRule(String),
     #[error("no recurring series with id {0}")]
     UnknownSeries(i64),
     #[error("the forecast needs 1 to 3 months, got {0}")]
@@ -205,6 +211,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0007_undo.sql"),
     include_str!("../migrations/0008_recurring.sql"),
     include_str!("../migrations/0009_notes_tags.sql"),
+    include_str!("../migrations/0010_flag_rules.sql"),
 ];
 
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
@@ -363,6 +370,87 @@ mod tests {
         let mut conn = open_in_memory().unwrap();
         migrate(&mut conn).unwrap();
         migrate(&mut conn).unwrap();
+    }
+
+    #[test]
+    fn flag_rules_migration_keeps_existing_flags() {
+        // 034 AC1: upgrading a database that already has flags keeps every
+        // row, and the rebuilt `flags` accepts 'custom' flags keyed per rule.
+        let mut conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        // Apply every migration except the newest (0010) by hand.
+        for (ix, sql) in MIGRATIONS[..MIGRATIONS.len() - 1].iter().enumerate() {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", (ix + 1) as u32)
+                .unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO accounts (account_key, institution_id, name, kind)
+               VALUES ('acct-1', 1, 'Cobalt', 'credit_card');
+             INSERT INTO imports (account_id, parser_id, file_name, imported_at,
+               header_raw, encoding, has_bom, line_ending, trailing_newline, row_count)
+               VALUES (1, 'amex', 'x.csv', '2026-01-01T00:00:00Z',
+               X'00', 'utf-8', 0, 'lf', 1, 1);
+             INSERT INTO transactions (account_id, import_id, source_line, raw_bytes,
+               row_hash, posted_date, amount_cents, description_raw)
+               VALUES (1, 1, 1, X'00', 'hash-1', '2026-01-01', -150000, 'BIG SHOP');
+             INSERT INTO flags (id, transaction_id, kind, detail, status)
+               VALUES (7, 1, 'large', 'over threshold', 'dismissed');",
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+
+        let row: (String, Option<String>, String, Option<i64>) = conn
+            .query_row(
+                "SELECT kind, detail, status, rule_id FROM flags WHERE id = 7",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (
+                "large".into(),
+                Some("over threshold".into()),
+                "dismissed".into(),
+                None
+            )
+        );
+
+        conn.execute(
+            "INSERT INTO flag_rules (name, min_amount_cents) VALUES ('Spendy', 10000)",
+            [],
+        )
+        .unwrap();
+        let n = conn
+            .execute(
+                "INSERT INTO flags (transaction_id, kind, rule_id) VALUES (1, 'custom', 1)
+                 ON CONFLICT DO NOTHING",
+                [],
+            )
+            .unwrap();
+        assert_eq!(n, 1, "a 'custom' flag with a rule_id inserts");
+        let dup = conn
+            .execute(
+                "INSERT INTO flags (transaction_id, kind, rule_id) VALUES (1, 'custom', 1)
+                 ON CONFLICT DO NOTHING",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            dup, 0,
+            "duplicate (transaction_id, 'custom', rule_id) ignored"
+        );
+
+        // The kind/rule_id CHECK still holds: non-custom kinds take no rule.
+        assert!(
+            conn.execute(
+                "INSERT INTO flags (transaction_id, kind, rule_id) VALUES (1, 'large', 1)",
+                []
+            )
+            .is_err()
+        );
     }
 
     #[test]
