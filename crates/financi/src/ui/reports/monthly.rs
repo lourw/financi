@@ -121,12 +121,31 @@ impl ReportsPage {
             None => panel(cx, false)
                 .child(none_line(cx, "reports:loading", "Loading…"))
                 .into_any_element(),
+            // 029 AC1: Totals full width as a stat strip, Biggest
+            // changes and New merchants side by side in two equal
+            // columns, Largest expenses full width below.
             Some(review) => v_flex()
                 .w_full()
                 .gap_3()
                 .child(Self::totals_card(cx, &review))
-                .child(Self::changes_card(cx, &review))
-                .child(Self::merchants_card(cx, &review))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .gap_3()
+                        .items_start()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Self::changes_card(cx, &review)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Self::merchants_card(cx, &review)),
+                        ),
+                )
                 .child(Self::expenses_card(cx, &review))
                 .into_any_element(),
         };
@@ -149,7 +168,8 @@ impl ReportsPage {
                 .child(div().text_xs().text_color(muted).child(label))
                 .child(
                     div()
-                        .text_sm()
+                        .text_lg()
+                        .font_weight(FontWeight::SEMIBOLD)
                         .debug_selector(move || selector.to_string())
                         .child(value),
                 )
@@ -159,6 +179,7 @@ impl ReportsPage {
                 h_flex()
                     .w_full()
                     .gap_6()
+                    .justify_between()
                     .child(stat(
                         "Spend",
                         "reports:spend",

@@ -665,9 +665,11 @@ review*. *Monthly review* — a picker row: a year stepper (chevron
 buttons around a `2026` label, moving the reviewed month ±12 and
 keeping the month number) then month buttons `Jan`…`Dec`, defaulting to
 the last full month, over four `Panel`
-cards: Totals (Spend, Income, Net, Spend vs 6-mo avg — `flow::money`
-stats), Biggest changes (name, month spend, Δ, muted percent), New
-merchants, Largest expenses (date, merchant, muted amount). *Year in
+cards: Totals as a stat strip (Spend, Income, Net, Spend vs 6-mo avg —
+`flow::money` values `text_lg` semibold with muted `text_xs` labels,
+spread across the card), Biggest changes (name, month spend, Δ, muted
+percent) and New merchants side by side in two equal columns, Largest
+expenses (date, merchant, muted amount) full width below. *Year in
 review* — a year picker (chevrons around `2026`, defaulting to this
 year) with **Export** (download icon) at the right of the picker row;
 one `DataList` grid — Category (flex), one 72 px right-aligned column
@@ -677,6 +679,10 @@ picker), Total (right, 100 px) and the **Summary Δ column**: right,
 same-named row's total last year (positive = more money flowed, so
 more spend on expense rows; a row new this year carries its full
 total), then a Top merchants card (name, muted `N×` count, amount).
+The grid `Panel` is only as tall as its rows (heading + `LIST_ROW_HEIGHT`
+per row, min 1 row, plus the border — no stretched empty space), and the
+tab body scrolls at its natural height like Monthly when grid + merchants
+exceed the viewport.
 **Export** writes the same category × month grid with Total and Δ —
 plain decimal units, `Δ vs <last year>` header — as CSV or as a
 self-contained HTML report, each through a save dialog defaulting to

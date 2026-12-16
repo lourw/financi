@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "id": 29,
+  "slug": "tighten-the-reports-page-layout",
+  "title": "Tighten the Reports page layout",
+  "kind": "feat",
+  "scope": "reports",
+  "priority": 3,
+  "status": "merged",
+  "park_reason": "",
+  "base": "5d00c4b69797b8a49dd0efedb8948a3584f70511",
+  "created": 1797324667.0894227,
+  "updated": 1797397069.047969,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Lay the Monthly review cards out in a denser grid",
+      "covers": "AC1",
+      "deps": "",
+      "status": "verified",
+      "sha": "b950745b95b93ee8f97bcfddf109e1b5a781f638",
+      "note": "Monthly review relaid out (Totals stat strip; changes + new merchants side by side; expenses below) with new bounds test; gate PASS.",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Size the Year in review grid to its rows and scroll the tab",
+      "covers": "AC2",
+      "deps": "",
+      "status": "verified",
+      "sha": "244e07207c2d83bf0588b8a3ff28580f0059d472",
+      "note": "Year grid panel fits its rows (flex_none + fixed height) and reports-year-scroll now scrolls; new test year_grid_fits_its_rows fails pre-change, gate PASS.",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 6,
+    "cost_usd": 0,
+    "secs": 6027.980696937,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1797324667.0912664,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1797324667.135212,
+      "kind": "doc",
+      "msg": "imported plan (2 tasks)"
+    },
+    {
+      "ts": 1797324667.1388154,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1797324667.1430068,
+      "kind": "status",
+      "msg": "ready (readied without planning)"
+    },
+    {
+      "ts": 1797391040.3761575,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1797391485.084766,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote task"
+    },
+    {
+      "ts": 1797392466.803722,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1797392491.9406781,
+      "task": 1,
+      "kind": "commit",
+      "msg": "b950745b 3 files changed, 62 insertions(+), 6 deletions(-)"
+    },
+    {
+      "ts": 1797393044.3376577,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1797393049.6453273,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1797393049.6679847,
+      "task": 2,
+      "kind": "stale",
+      "msg": "auto-remapped `crates/financi/src/ui/tests/reports.rs:110-192` → `crates/financi/src/ui/tests/reports.rs:201-283`"
+    },
+    {
+      "ts": 1797396252.588047,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1797396269.0932758,
+      "task": 2,
+      "kind": "commit",
+      "msg": "244e0720 3 files changed, 67 insertions(+), 13 deletions(-)"
+    },
+    {
+      "ts": 1797396853.0628288,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1797396857.0085807,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1797396857.0113401,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1797397063.8142395,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1797397069.0492082,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

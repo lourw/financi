@@ -250,27 +250,20 @@ impl ReportsPage {
                 .into_any_element(),
             Some(review) => v_flex()
                 .w_full()
-                .flex_1()
-                .min_h_0()
                 .gap_3()
                 .child(Self::grid_panel(cx, &review))
                 .child(Self::year_merchants_card(cx, &review))
                 .into_any_element(),
         };
+        // 029 AC2: the tab body scrolls at its natural height instead of
+        // stretching the grid to fill the viewport.
         v_flex()
             .id("reports-year-scroll")
             .debug_selector(|| "reports:year".to_string())
             .flex_1()
             .min_h_0()
-            .child(
-                v_flex()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .gap_3()
-                    .child(picker)
-                    .child(body),
-            )
+            .overflow_y_scroll()
+            .child(v_flex().w_full().gap_3().child(picker).child(body))
             .into_any_element()
     }
 
@@ -318,6 +311,10 @@ impl ReportsPage {
             Col::Fixed(110.),
             ColAlign::Right,
         ));
+        // 029 AC2: the panel is exactly tall enough for the heading and
+        // the rows (+2 px of border) — a bounded viewport for the
+        // `DataList`, with no stretched empty space below the rows.
+        let rows = items.len().max(1) as f32;
         let list = DataList::new(cx.entity(), columns, items)
             .cells(move |_, item, _measuring, _, _| {
                 let DataItem::Row { id, .. } = item else {
@@ -345,8 +342,8 @@ impl ReportsPage {
             .heading_selectors("reports")
             .selector("reports:year-grid");
         panel(cx, false)
-            .flex_1()
-            .min_h_0()
+            .flex_none()
+            .h(px(LIST_HEADING_HEIGHT + rows * LIST_ROW_HEIGHT + 2.))
             .child(list)
             .into_any_element()
     }

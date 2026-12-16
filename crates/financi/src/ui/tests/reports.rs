@@ -6,6 +6,8 @@
 
 use super::*;
 
+use crate::ui::widgets::{LIST_HEADING_HEIGHT, LIST_ROW_HEIGHT};
+
 /// Seed for the Monthly review tests: Groceries ran -10 000 Apr–Sep
 /// 2026 (trailing avg 10 000) and -50 000 in October (change +40 000);
 /// flat Coffee (zero change) is never listed.
@@ -94,6 +96,39 @@ fn monthly_review_shows_biggest_changes(cx: &mut TestAppContext) {
     assert!(
         !paints(cx, handle, "reports:change:Coffee:0"),
         "a category with no change is not listed"
+    );
+}
+
+/// 029 AC1: *Biggest changes* and *New merchants* share one row (same
+/// top edge, changes on the left, no overlap) and *Largest expenses*
+/// sits full width below both.
+#[gpui::test]
+fn monthly_cards_share_a_row(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_monthly);
+    wait_idle(cx, &shell);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Reports, cx)));
+    wait_until(cx, "the monthly review loads", |cx| {
+        shell.read(cx).reports.read(cx).review.is_some()
+    });
+    settle(cx, handle);
+    let changes = bounds(cx, handle, "reports:changes");
+    let merchants = bounds(cx, handle, "reports:new-merchants");
+    let expenses = bounds(cx, handle, "reports:expenses");
+    assert!(
+        (changes.origin.y - merchants.origin.y).abs() < px(0.5),
+        "changes and new merchants share the same top edge: {changes:?} vs {merchants:?}"
+    );
+    assert!(
+        changes.origin.x + changes.size.width <= merchants.origin.x,
+        "changes sits left of new merchants: {:?}..{:?} vs {:?}",
+        changes.origin.x,
+        changes.origin.x + changes.size.width,
+        merchants.origin.x,
+    );
+    assert!(
+        expenses.origin.y >= changes.origin.y + changes.size.height
+            && expenses.origin.y >= merchants.origin.y + merchants.size.height,
+        "expenses starts below both row cards: {expenses:?} vs {changes:?} {merchants:?}"
     );
 }
 
@@ -273,6 +308,57 @@ fn year_review_lists_categories_with_delta(cx: &mut TestAppContext) {
     assert!(
         paints(cx, handle, "reports:year-category:Coffee:5000"),
         "a category new this year carries its full total as Δ"
+    );
+}
+
+/// AC2 (029 T2): the Year grid panel is only as tall as its rows — with
+/// the two seeded categories the Top merchants card's top sits within
+/// 24 px of the grid's bottom (the `gap_3` plus the panel border), and
+/// the grid's rows still paint inside the sized panel.
+#[gpui::test]
+fn year_grid_fits_its_rows(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_years);
+    wait_idle(cx, &shell);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Reports, cx)));
+    wait_until(cx, "the year review loads", |cx| {
+        shell.read(cx).reports.read(cx).year_review.is_some()
+    });
+    click(cx, handle, "reports:tab:year");
+    settle(cx, handle);
+    let grid = bounds(cx, handle, "reports:year-grid");
+    let merchants = bounds(cx, handle, "reports:year-merchants");
+    assert!(
+        merchants.origin.y <= grid.origin.y + grid.size.height + px(24.),
+        "the merchants card hugs the grid's bottom: grid {grid:?}, merchants {merchants:?}"
+    );
+    // The grid is exactly the summary's rows plus the heading (the
+    // panel's 2 px of border sit outside the DataList's own bounds),
+    // not a stretched panel filling the viewport.
+    let rows = cx.update(|cx| {
+        shell
+            .read(cx)
+            .reports
+            .read(cx)
+            .year_review
+            .clone()
+            .expect("the year review loaded")
+            .totals
+            .summary
+            .rows
+            .len()
+    });
+    let fitted = px(LIST_HEADING_HEIGHT + rows as f32 * LIST_ROW_HEIGHT);
+    assert!(
+        grid.size.height <= fitted + px(1.),
+        "the grid panel is only as tall as its rows: {grid:?} vs fitted {fitted:?}"
+    );
+    assert!(
+        paints(cx, handle, "reports:year-category:Groceries:40000"),
+        "the grid rows still paint in the fitted panel"
+    );
+    assert!(
+        paints(cx, handle, "reports:year-category:Coffee:5000"),
+        "the grid rows still paint in the fitted panel"
     );
 }
 
