@@ -177,3 +177,78 @@ fn load_starter_rules_confirms_and_applies(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// 031 AC1+AC2: the form explains itself — a help line, and a muted list
+/// of the categories it would create that follows the checkbox — and its
+/// controls row places the checkbox, Cancel and Load on one vertical
+/// centre (within 1 px).
+#[gpui::test]
+fn the_starter_form_explains_and_aligns(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, seed_starter_rows);
+    wait_idle(cx, &shell);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Categories, cx)));
+    let mut window = VisualTestContext::from_window(handle, cx);
+    click(cx, handle, format!("label:{LOAD_STARTER_RULES}"));
+    wait_until(cx, "the starter plan arrives", |cx| {
+        shell
+            .read(cx)
+            .categories_view
+            .read(cx)
+            .starter_preview
+            .is_some()
+    });
+    draw_frame(cx, handle);
+
+    // AC2: with the checkbox on (default) and a plan that creates
+    // categories (the seeded DB has none), both explanation lines paint.
+    assert!(
+        paints(cx, handle, "cat:starter-help"),
+        "the form paints its help line"
+    );
+    assert!(
+        paints(cx, handle, "cat:starter-new-categories"),
+        "the plan's new categories are listed while the checkbox is on"
+    );
+
+    // AC1: the checkbox and both buttons share one vertical centre.
+    let check = f32::from(
+        window
+            .debug_bounds("cat:starter-create-missing")
+            .expect("checkbox")
+            .center()
+            .y,
+    );
+    let cancel = f32::from(
+        window
+            .debug_bounds("cat:starter-form-cancel")
+            .expect("cancel")
+            .center()
+            .y,
+    );
+    let load = f32::from(
+        window
+            .debug_bounds("cat:starter-load")
+            .expect("load")
+            .center()
+            .y,
+    );
+    let spread = check.max(cancel).max(load) - check.min(cancel).min(load);
+    assert!(
+        spread <= 1.0,
+        "checkbox, Cancel and Load share one vertical centre (within 1 px): \
+         checkbox {check}, cancel {cancel}, load {load}"
+    );
+
+    // AC2: ticking the checkbox off hides the new-categories line; the
+    // help line stays either way.
+    click(cx, handle, "checkbox:starter-create-missing");
+    draw_frame(cx, handle);
+    assert!(
+        !paints(cx, handle, "cat:starter-new-categories"),
+        "the new-categories line is gone once the checkbox is off"
+    );
+    assert!(
+        paints(cx, handle, "cat:starter-help"),
+        "the help line paints whatever the checkbox says"
+    );
+}

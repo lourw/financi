@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "id": 31,
+  "slug": "explain-and-align-the-load-starter-rules",
+  "title": "Explain and align the Load starter rules form",
+  "kind": "fix",
+  "scope": "categories",
+  "priority": 3,
+  "status": "merged",
+  "park_reason": "",
+  "base": "77aa54cb9325b745c2554875beca78928c0c600d",
+  "created": 1797324701.7171195,
+  "updated": 1797399597.2081776,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Add the help text, new-category list and a centred controls row to the starter form",
+      "covers": "AC1,AC2",
+      "deps": "",
+      "status": "verified",
+      "sha": "bbaa94392490c499056d2f561e19762b7ad7408e",
+      "note": "Starter form restructured with cat:starter-help and cat:starter-new-categories lines plus an items_center controls row; new test the_starter_form_explains_and_aligns green, gate PASS.",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 3,
+    "cost_usd": 0,
+    "secs": 2527.2042274329997,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1797324701.7199512,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1797324701.736482,
+      "kind": "doc",
+      "msg": "imported plan (1 tasks)"
+    },
+    {
+      "ts": 1797324717.4271772,
+      "kind": "doc",
+      "msg": "wrote spec"
+    },
+    {
+      "ts": 1797324717.4354703,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1797397069.4706256,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1797398299.2311995,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1797398304.4099653,
+      "task": 1,
+      "kind": "commit",
+      "msg": "bbaa9439 3 files changed, 170 insertions(+), 34 deletions(-)"
+    },
+    {
+      "ts": 1797399219.6360588,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1797399243.8200982,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1797399243.823249,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1797399588.708203,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1797399597.2096744,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

@@ -1171,18 +1171,31 @@ impl Render for CategoriesPage {
                 )
             })
             // 004 T2 AC3: the starter-rules confirm form, same in-page
-            // pattern as the new-category form (D8 forbids modals): the
-            // plan's summary line, the Create-missing-categories checkbox
-            // (on by default), and Cancel/Load in macOS order.
+            // pattern as the new-category form (D8 forbids modals). 031:
+            // it explains itself — help line, plan summary, and the
+            // categories it would create while the checkbox is on — over a
+            // right-aligned controls row (checkbox, Cancel, Load in macOS
+            // order) whose `items_center` keeps all three on one centre.
             .when_some(self.starter_preview.clone(), |page, plan| {
                 page.child(
                     inline_form(cx)
                         .debug_selector(|| "cat:starter-form".into())
                         .child(
                             v_flex()
-                                .flex_1()
-                                .gap_1()
+                                .w_full()
+                                .gap_2()
                                 .child(field_label(muted, "Starter rules"))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(muted)
+                                        .debug_selector(|| "cat:starter-help".into())
+                                        .child(
+                                            "Starter rules sort common merchants into \
+                                             categories. Rules you already have are kept, \
+                                             and patterns you already have are skipped.",
+                                        ),
+                                )
                                 .child(
                                     div()
                                         .debug_selector(|| "cat:starter-summary".into())
@@ -1194,35 +1207,64 @@ impl Render for CategoriesPage {
                                             plan.new_categories.len(),
                                             plan.would_categorize,
                                         )),
+                                )
+                                .when(
+                                    self.starter_create_missing && !plan.new_categories.is_empty(),
+                                    |col| {
+                                        col.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .debug_selector(|| {
+                                                    "cat:starter-new-categories".into()
+                                                })
+                                                .child(new_categories_line(&plan.new_categories)),
+                                        )
+                                    },
+                                )
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .justify_end()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .debug_selector(|| {
+                                                    "cat:starter-create-missing".into()
+                                                })
+                                                .child(
+                                                    checkbox("starter-create-missing")
+                                                        .label("Create missing categories")
+                                                        .checked(self.starter_create_missing)
+                                                        .on_click(cx.listener(
+                                                            |this, on: &bool, _, cx| {
+                                                                let on = *on;
+                                                                this.starter_create_missing = on;
+                                                                cx.notify();
+                                                            },
+                                                        )),
+                                                ),
+                                        )
+                                        .child(
+                                            Button::new("cancel-starter-rules")
+                                                .label("Cancel")
+                                                .debug_selector(|| "cat:starter-form-cancel".into())
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.starter_preview = None;
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("starter-rules-load")
+                                                .label("Load")
+                                                .debug_selector(|| "cat:starter-load".into())
+                                                .primary()
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.confirm_starter_pack(window, cx);
+                                                })),
+                                        ),
                                 ),
-                        )
-                        .child(
-                            checkbox("starter-create-missing")
-                                .label("Create missing categories")
-                                .checked(self.starter_create_missing)
-                                .on_click(cx.listener(|this, on: &bool, _, cx| {
-                                    let on = *on;
-                                    this.starter_create_missing = on;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("cancel-starter-rules")
-                                .label("Cancel")
-                                .debug_selector(|| "cat:starter-form-cancel".into())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.starter_preview = None;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("starter-rules-load")
-                                .label("Load")
-                                .debug_selector(|| "cat:starter-load".into())
-                                .primary()
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.confirm_starter_pack(window, cx);
-                                })),
                         ),
                 )
             })
@@ -1236,6 +1278,23 @@ impl Render for CategoriesPage {
                     .child(detail),
             )
             .into_any_element()
+    }
+}
+
+/// 031 AC2: the starter form's new-categories line — "New categories:
+/// `Parent › Child`, …" — the first 6 planned categories, then "and N
+/// more".
+fn new_categories_line(new: &[(String, String)]) -> String {
+    const SHOWN: usize = 6;
+    let names = new
+        .iter()
+        .take(SHOWN)
+        .map(|(parent, child)| format!("{parent} › {child}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    match new.len().checked_sub(SHOWN) {
+        Some(extra) => format!("New categories: {names}, and {extra} more"),
+        None => format!("New categories: {names}"),
     }
 }
 

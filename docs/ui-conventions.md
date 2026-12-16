@@ -503,7 +503,9 @@ Escape clears it.
 
 **Categories.** `PageHeader` ("N categories · M subcategories", **New
 category** opening an `InlineForm`: name, "Category type", Cancel, Add
-category). Two `Panel`s side by side: the category tree (~300 px; rows
+category). The **Load starter rules** confirm `InlineForm` explains itself:
+a muted `text_sm` help line saying what the pack does, then the plan summary
+(031). Two `Panel`s side by side: the category tree (~300 px; rows
 with `Swatch`, name — categories semibold, subcategories indented — the
 `system` `TypeTag` and a muted count; `list_active` / `list_hover`) and the
 selected category's detail (`flex_1`; with none selected it prompts
