@@ -419,6 +419,109 @@ fn show_dismissed_brings_it_back(cx: &mut TestAppContext) {
     );
 }
 
+/// 037 AC1: a custom rule is listed under the built-ins (`flags:rule:<id>`);
+/// its switch writes `set_flag_rule_enabled` at once, and the two-click
+/// **Delete** removes the rule and cascades its flags (list and pill update).
+#[gpui::test]
+fn custom_rule_toggles_and_deletes(cx: &mut TestAppContext) {
+    let mut rule = 0;
+    let (handle, shell) = open_shell(cx, |conn| {
+        let (large, _, _) = seed_flags(conn);
+        rule = financi_db::flag_rules::create_flag_rule(
+            conn,
+            &financi_db::flag_rules::NewFlagRule {
+                name: "Big purchase".into(),
+                min_amount_cents: 50_000,
+                merchant_pattern: Some("amzn".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let txn: i64 = conn
+            .query_row(
+                "SELECT transaction_id FROM flags WHERE id = ?1",
+                [large],
+                |r| r.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO flags (transaction_id, kind, detail, rule_id)
+             VALUES (?1, 'custom', 'Over the $500 threshold', ?2)",
+            (txn, rule),
+        )
+        .unwrap();
+    });
+    wait_idle(cx, &shell);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Flags, cx)));
+    wait_until(cx, "the flags page applies", |cx| {
+        shell.read(cx).flags.read(cx).flags.len() == 4
+    });
+    settle(cx, handle);
+    // Open the section: the rule's row paints under the built-in rows.
+    click(cx, handle, "flags:thresholds");
+    wait_idle(cx, &shell);
+    settle(cx, handle);
+    assert!(
+        paints(cx, handle, format!("flags:rule:{rule}")),
+        "the custom rule row paints"
+    );
+    let mut y = |sel: String| bounds(cx, handle, sel).origin.y.as_f32();
+    assert!(
+        y("flags:builtin:fx_fee".into()) < y(format!("flags:rule:{rule}")),
+        "the custom row sits under the built-ins"
+    );
+    // The switch writes at once — no Save.
+    click(cx, handle, format!("flags:rule-switch:{rule}"));
+    wait_idle(cx, &shell);
+    let db = shell.update(cx, |s, _| s.db.clone());
+    let enabled = block_on(db.call(move |c| {
+        financi_db::flag_rules::list_flag_rules(c)
+            .unwrap()
+            .iter()
+            .find(|r| r.id == rule)
+            .map(|r| r.enabled)
+    }))
+    .unwrap();
+    assert_eq!(
+        enabled,
+        Some(false),
+        "the switch wrote set_flag_rule_enabled(false)"
+    );
+    // Two-click delete: the first click arms, the row survives.
+    click(cx, handle, format!("flags:rule-delete:{rule}"));
+    settle(cx, handle);
+    assert!(
+        paints(cx, handle, format!("flags:rule:{rule}")),
+        "the first delete click only arms"
+    );
+    // The second click deletes the rule; its flag cascades with it.
+    click(cx, handle, format!("flags:rule-delete:{rule}"));
+    wait_idle(cx, &shell);
+    settle(cx, handle);
+    let left = block_on(db.call(move |c| {
+        financi_db::flag_rules::list_flag_rules(c)
+            .unwrap()
+            .iter()
+            .filter(|r| r.id == rule)
+            .count()
+    }))
+    .unwrap();
+    assert_eq!(left, 0, "the rule is gone from the DB");
+    assert!(
+        !paints(cx, handle, format!("flags:rule:{rule}")),
+        "the deleted rule's row is gone"
+    );
+    assert!(
+        !paints(cx, handle, "flags:group:rule:Big purchase"),
+        "the cascaded flag left the list"
+    );
+    assert_eq!(
+        cx.update(|cx| open_count(&shell, cx)),
+        3,
+        "the pill dropped with the cascaded flag"
+    );
+}
+
 /// 036 AC2: the *Flag rules* section's built-in switches persist —
 /// flipping *New merchant* off and **Save** writes
 /// `set_builtin_flag_enabled("new_merchant", false)`; the other kinds
@@ -473,4 +576,138 @@ fn builtin_switch_saves_off(cx: &mut TestAppContext) {
         !cx.update(|cx| shell.read(cx).flags.read(cx).builtin_on[1]),
         "the reopened section shows New merchant off"
     );
+}
+
+/// 037 AC2: the *New flag* form creates the rule and rescans history —
+/// the seeded -60 000 expense lands in the new
+/// `flags:group:rule:Big purchase` group, the form closes and the toast
+/// reads "Flagged 1 transactions".
+#[gpui::test]
+fn new_flag_rule_flags_history(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| {
+        let account = create_account(conn, "amex", "Cobalt", AccountKind::CreditCard).unwrap();
+        conn.execute(
+            "INSERT INTO imports (account_id, parser_id, file_name, imported_at, header_raw,
+                                  encoding, has_bom, line_ending, trailing_newline, row_count)
+             VALUES (?1, 'amex', 'seed.csv', '2026-11-08', X'00', 'utf-8', 0, 'lf', 0, 1)",
+            [account],
+        )
+        .unwrap();
+        seed_txn(
+            conn,
+            conn.last_insert_rowid(),
+            account,
+            0,
+            "2026-11-01",
+            -60_000,
+            "BIG PURCHASE",
+        );
+    });
+    wait_idle(cx, &shell);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Flags, cx)));
+    settle(cx, handle);
+    // Open the section, then the form; the closed section shows neither.
+    assert!(!paints(cx, handle, "flags:new-rule"));
+    click(cx, handle, "flags:thresholds");
+    wait_idle(cx, &shell);
+    settle(cx, handle);
+    assert!(
+        !paints(cx, handle, "flags:new-rule-form"),
+        "the form starts closed"
+    );
+    click(cx, handle, "flags:new-rule");
+    settle(cx, handle);
+    assert!(paints(cx, handle, "flags:new-rule-form"), "the form paints");
+    with_window(cx, handle, |window, cx| {
+        shell.update(cx, |s, cx| {
+            s.flags.update(cx, |p, cx| {
+                p.new_rule_name
+                    .update(cx, |i, cx| i.set_value("Big purchase", window, cx));
+                p.new_rule_amount
+                    .update(cx, |i, cx| i.set_value("500", window, cx));
+            });
+        });
+    });
+    click(cx, handle, "flags:new-rule-add");
+    wait_idle(cx, &shell);
+    wait_until(cx, "the rescanned flag applies", |cx| {
+        shell.read(cx).flags.read(cx).flags.len() == 1
+    });
+    settle(cx, handle);
+    assert!(
+        paints(cx, handle, "flags:group:rule:Big purchase"),
+        "the rescanned flag paints in its rule group"
+    );
+    assert!(
+        !paints(cx, handle, "flags:new-rule-form"),
+        "a successful add closes the form"
+    );
+    assert_eq!(
+        cx.update(|cx| last_toast(&shell, cx)),
+        Some(("Flagged 1 transactions".into(), false)),
+        "the toast counts the history flags the rescan created"
+    );
+}
+
+/// 037 AC2: a duplicate rule name reads under the form
+/// (`flags:new-rule-error`); the form stays open, keeps its inputs, and
+/// the DB keeps the one rule.
+#[gpui::test]
+fn duplicate_flag_name_shows_error(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| {
+        financi_db::flag_rules::create_flag_rule(
+            conn,
+            &financi_db::flag_rules::NewFlagRule {
+                name: "Big purchase".into(),
+                min_amount_cents: 50_000,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    });
+    wait_idle(cx, &shell);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Flags, cx)));
+    settle(cx, handle);
+    click(cx, handle, "flags:thresholds");
+    wait_idle(cx, &shell);
+    settle(cx, handle);
+    click(cx, handle, "flags:new-rule");
+    settle(cx, handle);
+    with_window(cx, handle, |window, cx| {
+        shell.update(cx, |s, cx| {
+            s.flags.update(cx, |p, cx| {
+                p.new_rule_name
+                    .update(cx, |i, cx| i.set_value("Big purchase", window, cx));
+                p.new_rule_amount
+                    .update(cx, |i, cx| i.set_value("500", window, cx));
+            });
+        });
+    });
+    click(cx, handle, "flags:new-rule-add");
+    wait_idle(cx, &shell);
+    settle(cx, handle);
+    assert!(
+        paints(cx, handle, "flags:new-rule-error"),
+        "the error paints under the form"
+    );
+    assert!(
+        paints(cx, handle, "flags:new-rule-form"),
+        "the form stays open"
+    );
+    assert_eq!(
+        cx.update(|cx| shell
+            .read(cx)
+            .flags
+            .read(cx)
+            .new_rule_amount
+            .read(cx)
+            .value()
+            .to_string()),
+        "500",
+        "the inputs are kept"
+    );
+    let db = shell.update(cx, |s, _| s.db.clone());
+    let rules =
+        block_on(db.call(|c| financi_db::flag_rules::list_flag_rules(c).unwrap().len())).unwrap();
+    assert_eq!(rules, 1, "the duplicate name created no rule");
 }

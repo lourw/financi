@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "id": 37,
+  "slug": "create-toggle-and-delete-custom-flag-rul",
+  "title": "Create, toggle and delete custom flag rules on the Flags page",
+  "kind": "feat",
+  "scope": "flags",
+  "priority": 2,
+  "status": "merged",
+  "park_reason": "",
+  "base": "9bc0ee69558ed24e404625c9ce90ebe4a7a6909c",
+  "created": 1797325131.2499266,
+  "updated": 1797391039.840517,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "List custom flag rules with enable switch and delete",
+      "covers": "AC1",
+      "deps": "",
+      "status": "verified",
+      "sha": "9abb6078c1ec5d0149fd8fc6eafed8ca704e2b97",
+      "note": "Custom rule rows (`flags:rule:\u003cid\u003e`) render under the built-ins with write-at-once switch and two-click delete; test `custom_rule_toggles_and_deletes` passes; gate PASS (format, lint, test).",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Add the New flag form with history rescan",
+      "covers": "AC2",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "1dd0bc8940522ada5256c5f798dac88c61577ef5",
+      "note": "New flag form (flags:new-rule/-form/-add/-error) creates a rule, rescans history, toasts \"Flagged N transactions\"; gate PASS (format, lint, test); ~196 src lines vs the 80 budget.",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 5,
+    "cost_usd": 0,
+    "secs": 8038.553464516,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1797325131.251599,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1797325131.2916362,
+      "kind": "doc",
+      "msg": "imported plan (2 tasks)"
+    },
+    {
+      "ts": 1797325131.2949498,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1797383000.668093,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1797386193.0206482,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1797386200.9575205,
+      "task": 1,
+      "kind": "commit",
+      "msg": "9abb6078 2 files changed, 259 insertions(+), 15 deletions(-)"
+    },
+    {
+      "ts": 1797386911.9276795,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1797386918.6341813,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1797390119.5273864,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1797390151.8925023,
+      "task": 2,
+      "kind": "commit",
+      "msg": "1dd0bc89 3 files changed, 342 insertions(+), 3 deletions(-)"
+    },
+    {
+      "ts": 1797390852.4778085,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1797390868.337007,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1797390868.3401766,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1797391015.0902889,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1797391039.8420625,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

@@ -8,9 +8,12 @@
 use std::collections::HashSet;
 
 use financi_db::FlagRow;
+use financi_db::flag_rules::{
+    self, FlagRule, NewFlagRule, create_flag_rule, delete_flag_rule, set_flag_rule_enabled,
+};
 use financi_db::flags::{
     BUILTIN_KINDS, DEFAULT_FEE_KEYWORDS, DEFAULT_LARGE_MULTIPLE, FEE_KEYWORDS_KEY,
-    LARGE_MULTIPLE_KEY, builtin_flag_enabled, set_builtin_flag_enabled,
+    LARGE_MULTIPLE_KEY, builtin_flag_enabled, rescan_flag_rule, set_builtin_flag_enabled,
 };
 
 use super::*;
@@ -24,6 +27,11 @@ const KINDS: [(&str, &str); 3] = [
     ("new_merchant", "New merchant"),
     ("fx_fee", "FX and fees"),
 ];
+
+/// What the *Flag rules* section's opening read returns: the two
+/// threshold drafts, the built-in kinds' on/off state (036) and the
+/// custom rules (037).
+type SectionLoad = (Option<String>, Option<String>, [bool; 3], Vec<FlagRule>);
 
 /// The Flags page: one collapsible group per kind over the flags that
 /// status filter keeps (open always, dismissed behind the toggle,
@@ -67,6 +75,21 @@ pub(super) struct FlagsPage {
     /// 036 AC2: draft on/off state of the three built-in kinds, in
     /// [`KINDS`] order; seeded with the settings read, saved on demand.
     pub(super) builtin_on: [bool; 3],
+    /// 037 AC1: the custom rules under the built-ins — loaded when the
+    /// section opens and refetched on every rule write — and the rule the
+    /// two-click **Delete** is armed for (first click).
+    pub(super) rules: Vec<FlagRule>,
+    armed_delete: Option<i64>,
+    /// 037 AC2: the *New flag* form — **New flag** opens it, **Add flag**
+    /// creates the rule and rescans history. The draft inputs, the
+    /// optional sub-category pick (the shared picker; no selection means
+    /// "Any category") and the inline error line.
+    new_rule_open: bool,
+    pub(super) new_rule_name: Entity<InputState>,
+    pub(super) new_rule_amount: Entity<InputState>,
+    pub(super) new_rule_merchant: Entity<InputState>,
+    pub(super) new_rule_category: Entity<SelectState<SubChoices>>,
+    new_rule_error: Option<String>,
 }
 
 impl EventEmitter<PageEvent> for FlagsPage {}
@@ -132,6 +155,19 @@ impl FlagsPage {
             threshold_multiple,
             threshold_keywords,
             builtin_on: [true; 3],
+            rules: Vec::new(),
+            armed_delete: None,
+            new_rule_open: false,
+            new_rule_name: cx.new(|cx| InputState::new(window, cx).placeholder("Name")),
+            new_rule_amount: cx.new(|cx| InputState::new(window, cx).placeholder("500")),
+            new_rule_merchant: cx.new(|cx| InputState::new(window, cx).placeholder("amzn")),
+            // The shared grouped sub-category items land on every form
+            // opening; empty until then (the Rules page's new-picker shape).
+            new_rule_category: cx.new(|cx| {
+                SelectState::new(SubChoices::new(Rc::new(vec![])), None, window, cx)
+                    .searchable(true)
+            }),
+            new_rule_error: None,
         }
     }
 
@@ -219,28 +255,27 @@ impl FlagsPage {
                 self.db.clone(),
             );
             cx.spawn_in(window, async move |this, cx| {
-                let loaded = on_db(
-                    &db,
-                    |c| -> financi_db::Result<(Option<String>, Option<String>, [bool; 3])> {
-                        let mut builtin = [true; 3];
-                        for (i, kind) in BUILTIN_KINDS.iter().enumerate() {
-                            builtin[i] = builtin_flag_enabled(c, kind)?;
-                        }
-                        Ok((
-                            settings::get(c, LARGE_MULTIPLE_KEY)?,
-                            settings::get(c, FEE_KEYWORDS_KEY)?,
-                            builtin,
-                        ))
-                    },
-                )
+                let loaded = on_db(&db, |c| -> financi_db::Result<SectionLoad> {
+                    let mut builtin = [true; 3];
+                    for (i, kind) in BUILTIN_KINDS.iter().enumerate() {
+                        builtin[i] = builtin_flag_enabled(c, kind)?;
+                    }
+                    Ok((
+                        settings::get(c, LARGE_MULTIPLE_KEY)?,
+                        settings::get(c, FEE_KEYWORDS_KEY)?,
+                        builtin,
+                        flag_rules::list_flag_rules(c)?,
+                    ))
+                })
                 .await;
                 // A failed read leaves `loaded` false, so reopening retries.
-                let Ok((multiple, keywords, builtin)) = loaded else {
+                let Ok((multiple, keywords, builtin, rules)) = loaded else {
                     return;
                 };
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.thresholds_loaded = true;
                     this.builtin_on = builtin;
+                    this.rules = rules;
                     let m = multiple.unwrap_or_else(|| DEFAULT_LARGE_MULTIPLE.to_string());
                     let k = keywords.unwrap_or_else(|| DEFAULT_FEE_KEYWORDS.to_string());
                     m_state.update(cx, |i, cx| i.set_value(&m, window, cx));
@@ -289,6 +324,145 @@ impl FlagsPage {
             });
         })
         .detach();
+    }
+
+    /// 037 AC1: the custom-rule writes are write-through (no Save): the
+    /// switch's `set_flag_rule_enabled` (`Some`) or the two-click **Delete**'s
+    /// `delete_flag_rule` (`None`) — its flags cascade with it, so deleting
+    /// also emits `Changed(FLAGS)` for the list and the sidebar pill. The
+    /// same job refetches the list so the section shows what the DB holds.
+    fn write_rule(
+        &mut self,
+        id: i64,
+        on: Option<bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.writes_blocked.get() {
+            return;
+        }
+        let db = self.db.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let wrote = on_db(&db, move |c| -> financi_db::Result<Vec<FlagRule>> {
+                match on {
+                    Some(on) => set_flag_rule_enabled(c, id, on)?,
+                    None => delete_flag_rule(c, id)?,
+                }
+                flag_rules::list_flag_rules(c)
+            })
+            .await;
+            let _ = this.update_in(cx, |this, _window, cx| {
+                match wrote {
+                    Ok(rules) => {
+                        this.rules = rules;
+                        if on.is_none() {
+                            cx.emit(PageEvent::Changed(Domains::FLAGS));
+                        }
+                    }
+                    Err(e) => this.toast(&format!("Could not update flag rule: {e}"), true, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 037 AC1: the two-click **Delete** (the categories page's
+    /// confirm-label pattern): the first click arms, the second writes.
+    fn delete_rule(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.armed_delete != Some(id) {
+            self.armed_delete = Some(id);
+            cx.notify();
+            return;
+        }
+        self.armed_delete = None;
+        self.write_rule(id, None, window, cx);
+    }
+
+    /// 037 AC2: **New flag** opens the inline form, feeding the shared
+    /// picker the catalog's current grouped items (the page holds no live
+    /// picker, so this is where the `Rc` lands — fresh every opening).
+    fn open_new_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_rule_open = true;
+        self.new_rule_error = None;
+        let items = self.catalog.read(cx).cat_choices();
+        self.new_rule_category
+            .update(cx, |s, cx| s.set_items(SubChoices::new(items), window, cx));
+        cx.notify();
+    }
+
+    /// 037 AC2: **Add flag** — the amount is dollars parsed by the bank-
+    /// CSV money parser (`"500"`, `"500.5"`, `"$1,200"` → cents); an
+    /// unparsable or non-positive value shows the error and keeps the
+    /// form. Otherwise one job creates the rule, rescans history with it
+    /// and refetches the list; success closes the form, clears the drafts,
+    /// toasts the created count and reloads the flags list and pill.
+    fn add_new_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.writes_blocked.get() {
+            return;
+        }
+        let name = self.new_rule_name.read(cx).value().trim().to_string();
+        let amount = self.new_rule_amount.read(cx).value().trim().to_string();
+        let merchant = self.new_rule_merchant.read(cx).value().trim().to_string();
+        let category_id = self.new_rule_category.read(cx).selected_value().copied();
+        let Some(min_amount_cents) = financi_core::parse::cents(&amount).filter(|c| *c > 0) else {
+            self.new_rule_error = Some("Enter an amount above 0".into());
+            cx.notify();
+            return;
+        };
+        let rule = NewFlagRule {
+            name,
+            min_amount_cents,
+            category_id,
+            merchant_pattern: (!merchant.is_empty()).then_some(merchant),
+            account_id: None,
+        };
+        let db = self.db.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let added = on_db(
+                &db,
+                move |c| -> financi_db::Result<(Vec<FlagRule>, usize)> {
+                    let id = create_flag_rule(c, &rule)?;
+                    let flagged = rescan_flag_rule(c, id)?;
+                    Ok((flag_rules::list_flag_rules(c)?, flagged))
+                },
+            )
+            .await;
+            let _ = this.update_in(cx, |this, window, cx| match added {
+                Ok((rules, n)) => {
+                    this.rules = rules;
+                    this.new_rule_open = false;
+                    this.new_rule_error = None;
+                    for field in [
+                        &this.new_rule_name,
+                        &this.new_rule_amount,
+                        &this.new_rule_merchant,
+                    ] {
+                        field.update(cx, |i, cx| i.set_value("", window, cx));
+                    }
+                    this.new_rule_category
+                        .update(cx, |s, cx| s.set_selected_index(None, window, cx));
+                    this.toast(&format!("Flagged {n} transactions"), false, cx);
+                    cx.emit(PageEvent::Changed(Domains::FLAGS));
+                }
+                // A duplicate name (or blank name) reads under the form;
+                // the inputs stay for the retry.
+                Err(e) => this.new_rule_error = Some(e.to_string()),
+            });
+        })
+        .detach();
+    }
+
+    /// 037 AC1: a rule summary's category part — the name looked up in
+    /// the catalog snapshot's tree; `None` omits the part.
+    fn category_name(nodes: &[CategoryNode], id: i64) -> Option<String> {
+        nodes.iter().find_map(|n| {
+            if n.id == id {
+                Some(n.name.clone())
+            } else {
+                Self::category_name(&n.children, id)
+            }
+        })
     }
 
     /// The collapsible *Flag rules* section (036 AC2): a chevron row over
@@ -381,6 +555,164 @@ impl FlagsPage {
                     this.save_thresholds(window, cx);
                 })),
         );
+        // 037 AC1: the custom rules under the built-ins — a write-at-once
+        // switch, the name, a muted condition summary (parts only when
+        // set) and a two-click Delete (the categories page's wording).
+        let tree = self.catalog.read(cx).snap.tree.clone();
+        let custom: Vec<(i64, String, String, bool, bool)> = self
+            .rules
+            .iter()
+            .map(|r| {
+                let mut parts = vec![format!("Over {}", flow::money(r.min_amount_cents))];
+                if let Some(n) = r
+                    .category_id
+                    .and_then(|cid| Self::category_name(&tree, cid))
+                {
+                    parts.push(n);
+                }
+                if let Some(p) = &r.merchant_pattern {
+                    parts.push(format!("merchant contains \"{p}\""));
+                }
+                let armed = self.armed_delete == Some(r.id);
+                (r.id, r.name.clone(), parts.join(" · "), r.enabled, armed)
+            })
+            .collect();
+        let custom_rows = custom.into_iter().map(|(id, name, summary, on, armed)| {
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap_3()
+                .debug_selector(move || format!("flags:rule:{id}"))
+                .child(
+                    div()
+                        .debug_selector(move || format!("flags:rule-switch:{id}"))
+                        .child(
+                            Switch::new(format!("flags-rule-switch-{id}"))
+                                .checked(on)
+                                .on_click({
+                                    let page = page.clone();
+                                    move |on: &bool, window: &mut Window, cx| {
+                                        let on = *on;
+                                        page.update(cx, |this, cx| {
+                                            this.write_rule(id, Some(on), window, cx);
+                                        });
+                                    }
+                                }),
+                        ),
+                )
+                .child(div().text_sm().child(name))
+                .child(div().text_xs().text_color(muted).child(summary))
+                .child(
+                    Button::new(format!("flags-rule-delete-{id}"))
+                        .label(if armed {
+                            "Click again to delete"
+                        } else {
+                            "Delete"
+                        })
+                        .ghost()
+                        .xsmall()
+                        .flex_shrink_0()
+                        .debug_selector(move || format!("flags:rule-delete:{id}"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.delete_rule(id, window, cx);
+                        })),
+                )
+        });
+        // 037 AC2: **New flag** opens the inline create form (name, "Amount
+        // over" in dollars, the shared sub-category picker with an "Any
+        // category…" placeholder, "Merchant contains"); a failed add reads
+        // its error line under the form.
+        let new_button = div().w_full().flex().child(
+            Button::new("flags-new-rule")
+                .label("New flag")
+                .xsmall()
+                .debug_selector(|| "flags:new-rule".to_string())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_new_rule(window, cx);
+                })),
+        );
+        let new_form = inline_form(cx)
+            .debug_selector(|| "flags:new-rule-form".to_string())
+            .child(
+                v_flex()
+                    .w(px(180.))
+                    .gap_1()
+                    .child(field_label(muted, "Name"))
+                    .child(
+                        div()
+                            .w_full()
+                            .debug_selector(|| "flags:new-rule-name".to_string())
+                            .child(Input::new(&self.new_rule_name)),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .w(px(110.))
+                    .gap_1()
+                    .child(field_label(muted, "Amount over"))
+                    .child(
+                        div()
+                            .w_full()
+                            .debug_selector(|| "flags:new-rule-amount".to_string())
+                            .child(Input::new(&self.new_rule_amount)),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .w(px(160.))
+                    .gap_1()
+                    .child(field_label(muted, "Category"))
+                    .child(
+                        div()
+                            .w_full()
+                            .debug_selector(|| "flags:new-rule-category".to_string())
+                            .child(
+                                Select::new(&self.new_rule_category)
+                                    .menu_width(self.catalog.read(cx).cat_menu_width())
+                                    .placeholder("Any category…"),
+                            ),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(field_label(muted, "Merchant contains"))
+                    .child(
+                        div()
+                            .w_full()
+                            .debug_selector(|| "flags:new-rule-merchant".to_string())
+                            .child(Input::new(&self.new_rule_merchant)),
+                    ),
+            )
+            .child(
+                Button::new("flags-new-rule-cancel")
+                    .label("Cancel")
+                    .debug_selector(|| "flags:new-rule-cancel".to_string())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.new_rule_open = false;
+                        this.new_rule_error = None;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("flags-new-rule-add")
+                    .label("Add flag")
+                    .primary()
+                    .flex_shrink_0()
+                    .debug_selector(|| "flags:new-rule-add".to_string())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.add_new_rule(window, cx);
+                    })),
+            );
+        let new_error = self.new_rule_error.clone().map(|e| {
+            div()
+                .text_sm()
+                .text_color(cx.theme().danger)
+                .debug_selector(|| "flags:new-rule-error".to_string())
+                .child(e)
+        });
         v_flex()
             .w_full()
             .gap_2()
@@ -411,6 +743,10 @@ impl FlagsPage {
                             "Foreign use and fee keywords",
                             Some(keywords),
                         ))
+                        .children(custom_rows)
+                        .child(new_button)
+                        .when(self.new_rule_open, |s| s.child(new_form))
+                        .children(new_error)
                         .child(save),
                 )
             })

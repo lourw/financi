@@ -625,7 +625,17 @@ kinds that have one ("Large multiple" labelled number input, 120 px, on
 *Unusually large*; "Fee keywords" labelled comma list, flex, on *FX and
 fees*) — then **Save** right-aligned; its first opening reads the stored
 settings and built-in switches into the draft and Save writes them back,
-applying to future imports only — flags already recorded stand.
+applying to future imports only — flags already recorded stand. Custom
+rule rows follow the built-ins: a `Switch` (probe div), the name, a muted
+`text_xs` condition summary (`Over $500.00 · Dining · merchant contains
+"amzn"` — parts only when set) and a two-click ghost `xsmall` **Delete**
+(armed label "Click again to delete"); every rule write lands at once, no
+Save. A **New flag** button under the rows opens an `inline_form`: Name,
+"Amount over" (dollars), the shared sub-category picker (placeholder "Any
+category…" = no category) and "Merchant contains", then Cancel and a
+primary **Add flag**; success rescans history, closes the form and toasts
+"Flagged N transactions", a duplicate name or a non-positive/unparsable
+amount reads under the form and keeps the inputs.
 
 **Recurring.** (v1.3) One `DataList` of detected series — Merchant
 (ellipsized, trailing muted `text_xs` *price up* / *stopped* / *confirmed*
