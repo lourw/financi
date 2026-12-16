@@ -604,9 +604,11 @@ reviews; the empty state reads "No transfers yet." and appears only when
 both sections are empty.
 
 **Flags.** (v1.2) One `DataList` grouped by kind — "Unusually large",
-"New merchant", "FX and fees" — header per kind only when non-empty, in
-that order; rows are Date (110 px), Merchant (ellipsized), Amount (right,
-120 px) and Reason (the detection detail, muted). Each row carries
+"New merchant", "FX and fees", then one group per custom rule name after
+the built-ins, rules ordered by name (header = rule name, selector
+`flags:group:rule:<rule name>`) — header per group only when non-empty,
+in that order; rows are Date (110 px), Merchant (ellipsized), Amount
+(right, 120 px) and Reason (the detection detail, muted). Each row carries
 hover-revealed *Dismiss* and *Looks right* `ghost` `xsmall` buttons: the
 row leaves the list in the click's frame (optimistic) and the write
 follows; a failure puts it back. A header `Switch` *Show dismissed* adds
@@ -616,11 +618,14 @@ sidebar pill counts the same, hidden at 0. The empty state reads
 "No flags yet." A dashboard table row with an open flag carries a small
 Lucide `flag` icon left of its description, its tooltip the flag's
 reason ("Flagged" when the flag has none). Under the list a collapsible
-*Flag thresholds* section (chevron row over an `InlineForm`): "Large
-multiple" (labelled number input, 120 px) and "Fee keywords" (labelled
-comma list, flex) with **Save**; its first opening reads the stored
-settings into the draft and Save writes them back, applying to future
-imports only — flags already recorded stand.
+*Flag rules* section (chevron row): one row per built-in kind — a
+`Switch` (selector `flags:builtin:<kind>`, in a probe div), the name
+(`text_sm`), a muted `text_xs` one-liner, and the threshold input on the
+kinds that have one ("Large multiple" labelled number input, 120 px, on
+*Unusually large*; "Fee keywords" labelled comma list, flex, on *FX and
+fees*) — then **Save** right-aligned; its first opening reads the stored
+settings and built-in switches into the draft and Save writes them back,
+applying to future imports only — flags already recorded stand.
 
 **Recurring.** (v1.3) One `DataList` of detected series — Merchant
 (ellipsized, trailing muted `text_xs` *price up* / *stopped* / *confirmed*

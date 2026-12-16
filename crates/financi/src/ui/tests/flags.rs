@@ -107,6 +107,57 @@ fn flags_page_lists_seed_flags(cx: &mut TestAppContext) {
     assert!(y("flags:group:new_merchant") < y("flags:group:fx_fee"));
 }
 
+/// AC1 (036): a custom flag shows in its own group named after its rule
+/// (`flags:group:rule:<rule name>`), placed after the three built-in
+/// groups.
+#[gpui::test]
+fn custom_flags_group_by_rule(cx: &mut TestAppContext) {
+    let mut custom = 0;
+    let (handle, shell) = open_shell(cx, |conn| {
+        let (large, _, _) = seed_flags(conn);
+        let rule = financi_db::flag_rules::create_flag_rule(
+            conn,
+            &financi_db::flag_rules::NewFlagRule {
+                name: "Big purchase".into(),
+                min_amount_cents: 50_000,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let txn: i64 = conn
+            .query_row(
+                "SELECT transaction_id FROM flags WHERE id = ?1",
+                [large],
+                |r| r.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO flags (transaction_id, kind, detail, rule_id)
+             VALUES (?1, 'custom', 'Over the $500 threshold', ?2)",
+            (txn, rule),
+        )
+        .unwrap();
+        custom = conn.last_insert_rowid();
+    });
+    wait_idle(cx, &shell);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Flags, cx)));
+    wait_until(cx, "the flags page applies", |cx| {
+        shell.read(cx).flags.read(cx).flags.len() == 4
+    });
+    settle(cx, handle);
+    assert!(
+        paints(cx, handle, "flags:group:rule:Big purchase"),
+        "the custom rule group paints"
+    );
+    assert!(
+        paints(cx, handle, format!("flags:row:{custom}")),
+        "the custom flag is listed"
+    );
+    // Custom groups sit after the built-in kind groups.
+    let mut y = |sel: &str| bounds(cx, handle, sel).origin.y.as_f32();
+    assert!(y("flags:group:fx_fee") < y("flags:group:rule:Big purchase"));
+}
+
 /// AC7: Dismiss removes the row in the click's frame (optimistic), lowers
 /// the open count, and the write lands as `dismissed` — the toast reads
 /// "Dismissed." with no Undo button.
@@ -209,7 +260,7 @@ fn seed_threshold_history(conn: &financi_db::rusqlite::Connection) -> i64 {
     account
 }
 
-/// AC9: the *Flag thresholds* section's Save writes the two settings, and
+/// AC9: the *Flag rules* section's Save writes the two settings, and
 /// the *next* detection run obeys them — 3.5× the median is not large at
 /// 10×, and the custom keyword list replaces the defaults. The save itself
 /// re-runs nothing: the seeded flag stands as it was.
@@ -365,5 +416,61 @@ fn show_dismissed_brings_it_back(cx: &mut TestAppContext) {
         cx.update(|cx| open_count(&shell, cx)),
         2,
         "showing dismissed rows does not change the pill"
+    );
+}
+
+/// 036 AC2: the *Flag rules* section's built-in switches persist —
+/// flipping *New merchant* off and **Save** writes
+/// `set_builtin_flag_enabled("new_merchant", false)`; the other kinds
+/// stay on.
+#[gpui::test]
+fn builtin_switch_saves_off(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, |conn| {
+        seed_flags(conn);
+    });
+    wait_idle(cx, &shell);
+    cx.update(|cx| shell.update(cx, |s, cx| s.go_page(Page::Flags, cx)));
+    wait_until(cx, "the flags page applies", |cx| {
+        shell.read(cx).flags.read(cx).flags.len() == 3
+    });
+    settle(cx, handle);
+    // Open the section; the three built-in switches paint.
+    click(cx, handle, "flags:thresholds");
+    wait_idle(cx, &shell);
+    settle(cx, handle);
+    assert!(paints(cx, handle, "flags:builtin:large"));
+    assert!(paints(cx, handle, "flags:builtin:new_merchant"));
+    assert!(paints(cx, handle, "flags:builtin:fx_fee"));
+    // Flip one off and save.
+    click(cx, handle, "flags:builtin:new_merchant");
+    wait_idle(cx, &shell);
+    settle(cx, handle);
+    click(cx, handle, "flags:thresholds-save");
+    wait_idle(cx, &shell);
+    // Read the setting back through the shell's db (the threshold
+    // test's pattern).
+    let db = shell.update(cx, |s, _| s.db.clone());
+    let (on, large_on) = block_on(db.call(|c| {
+        (
+            financi_db::flags::builtin_flag_enabled(c, "new_merchant").unwrap(),
+            financi_db::flags::builtin_flag_enabled(c, "large").unwrap(),
+        )
+    }))
+    .unwrap();
+    assert!(!on, "the switch-off wrote set_builtin_flag_enabled(false)");
+    assert!(large_on, "the other built-ins stay on");
+    // Reopening the section shows it off: the draft keeps the stored
+    // state across a collapse.
+    click(cx, handle, "flags:thresholds");
+    wait_idle(cx, &shell);
+    settle(cx, handle);
+    assert!(!paints(cx, handle, "flags:thresholds-multiple"));
+    click(cx, handle, "flags:thresholds");
+    wait_idle(cx, &shell);
+    settle(cx, handle);
+    assert!(paints(cx, handle, "flags:builtin:new_merchant"));
+    assert!(
+        !cx.update(|cx| shell.read(cx).flags.read(cx).builtin_on[1]),
+        "the reopened section shows New merchant off"
     );
 }

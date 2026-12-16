@@ -1,0 +1,134 @@
+{
+  "version": 1,
+  "id": 36,
+  "slug": "group-custom-flags-in-the-flags-list-and",
+  "title": "Group custom flags in the Flags list and switch built-in flags on or off",
+  "kind": "feat",
+  "scope": "flags",
+  "priority": 2,
+  "status": "merged",
+  "park_reason": "",
+  "base": "27786446bcc5f78c62bb31435c261dd96662c441",
+  "created": 1797325131.203928,
+  "updated": 1797383000.2466414,
+  "tasks": [
+    {
+      "n": 1,
+      "title": "Group custom flags by rule name in the Flags list",
+      "covers": "AC1",
+      "deps": "",
+      "status": "verified",
+      "sha": "59243c02c764e020b5fe66766ffa77f1d0e4ff55",
+      "note": "Custom flags grouped by rule name after built-ins; test red→green, gate PASS (fmt/lint/test).",
+      "fixes": 0
+    },
+    {
+      "n": 2,
+      "title": "Turn Flag thresholds into a Flag rules section with built-in switches",
+      "covers": "AC2",
+      "deps": "T1",
+      "status": "verified",
+      "sha": "aa912e8f406328232b2a1084aa6009dad38b892d",
+      "note": "Flag rules section with per-kind on/off switches (flags:builtin:\u003ckind\u003e); save writes set_builtin_flag_enabled; builtin_switch_saves_off green, gate PASS (format, lint, test).",
+      "fixes": 0
+    }
+  ],
+  "usage": {
+    "runs": 5,
+    "cost_usd": 0,
+    "secs": 5861.6683581,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  "events": [
+    {
+      "ts": 1797325131.2064033,
+      "kind": "status",
+      "msg": "backlog"
+    },
+    {
+      "ts": 1797325131.2394764,
+      "kind": "doc",
+      "msg": "imported plan (2 tasks)"
+    },
+    {
+      "ts": 1797325131.2428503,
+      "kind": "status",
+      "msg": "ready"
+    },
+    {
+      "ts": 1797377137.8346343,
+      "kind": "status",
+      "msg": "building"
+    },
+    {
+      "ts": 1797378257.6259565,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1797378277.445735,
+      "task": 1,
+      "kind": "commit",
+      "msg": "59243c02 3 files changed, 94 insertions(+), 5 deletions(-)"
+    },
+    {
+      "ts": 1797378892.100228,
+      "task": 1,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1797378897.078922,
+      "task": 1,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1797381711.1235042,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote report"
+    },
+    {
+      "ts": 1797381719.6791894,
+      "task": 2,
+      "kind": "commit",
+      "msg": "aa912e8f 3 files changed, 186 insertions(+), 53 deletions(-)"
+    },
+    {
+      "ts": 1797382777.7896442,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1797382808.087361,
+      "task": 2,
+      "kind": "doc",
+      "msg": "wrote verify"
+    },
+    {
+      "ts": 1797382830.0816624,
+      "task": 2,
+      "kind": "task",
+      "msg": "verified"
+    },
+    {
+      "ts": 1797382830.085418,
+      "kind": "status",
+      "msg": "judging (all tasks verified)"
+    },
+    {
+      "ts": 1797382986.5873144,
+      "kind": "doc",
+      "msg": "wrote merge-msg"
+    },
+    {
+      "ts": 1797383000.2479203,
+      "kind": "status",
+      "msg": "merging"
+    }
+  ]
+}

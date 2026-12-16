@@ -1,6 +1,6 @@
 //! The Flags page (v1.2 AC6/AC7): open flags in one [`DataList`] grouped
 //! by kind, with optimistic *Dismiss* / *Looks right* row actions and a
-//! *Show dismissed* toggle, plus the collapsible AC9 *Flag thresholds*
+//! *Show dismissed* toggle, plus the collapsible AC9 *Flag rules*
 //! section editing the detection settings. The page renders from the
 //! `Catalog` snapshot (`snap.flags`, every status), so the toggle costs no
 //! query and the sidebar pill reads the same snapshot the page does.
@@ -9,7 +9,8 @@ use std::collections::HashSet;
 
 use financi_db::FlagRow;
 use financi_db::flags::{
-    DEFAULT_FEE_KEYWORDS, DEFAULT_LARGE_MULTIPLE, FEE_KEYWORDS_KEY, LARGE_MULTIPLE_KEY,
+    BUILTIN_KINDS, DEFAULT_FEE_KEYWORDS, DEFAULT_LARGE_MULTIPLE, FEE_KEYWORDS_KEY,
+    LARGE_MULTIPLE_KEY, builtin_flag_enabled, set_builtin_flag_enabled,
 };
 
 use super::*;
@@ -54,7 +55,7 @@ pub(super) struct FlagsPage {
     collapsed: HashSet<i64>,
     /// Keeps the list's scroll position across re-renders.
     scroll: VirtualListScrollHandle,
-    /// AC9: the *Flag thresholds* section, collapsed until opened.
+    /// AC9: the *Flag rules* section, collapsed until opened.
     thresholds_open: bool,
     /// Whether the stored settings have seeded the draft inputs (the
     /// read rides the section's first opening, not launch).
@@ -63,6 +64,9 @@ pub(super) struct FlagsPage {
     pub(super) threshold_multiple: Entity<InputState>,
     /// Draft "Fee keywords" (comma list), same round-trip.
     pub(super) threshold_keywords: Entity<InputState>,
+    /// 036 AC2: draft on/off state of the three built-in kinds, in
+    /// [`KINDS`] order; seeded with the settings read, saved on demand.
+    pub(super) builtin_on: [bool; 3],
 }
 
 impl EventEmitter<PageEvent> for FlagsPage {}
@@ -127,6 +131,7 @@ impl FlagsPage {
             thresholds_loaded: false,
             threshold_multiple,
             threshold_keywords,
+            builtin_on: [true; 3],
         }
     }
 
@@ -216,20 +221,26 @@ impl FlagsPage {
             cx.spawn_in(window, async move |this, cx| {
                 let loaded = on_db(
                     &db,
-                    |c| -> financi_db::Result<(Option<String>, Option<String>)> {
+                    |c| -> financi_db::Result<(Option<String>, Option<String>, [bool; 3])> {
+                        let mut builtin = [true; 3];
+                        for (i, kind) in BUILTIN_KINDS.iter().enumerate() {
+                            builtin[i] = builtin_flag_enabled(c, kind)?;
+                        }
                         Ok((
                             settings::get(c, LARGE_MULTIPLE_KEY)?,
                             settings::get(c, FEE_KEYWORDS_KEY)?,
+                            builtin,
                         ))
                     },
                 )
                 .await;
                 // A failed read leaves `loaded` false, so reopening retries.
-                let Ok((multiple, keywords)) = loaded else {
+                let Ok((multiple, keywords, builtin)) = loaded else {
                     return;
                 };
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.thresholds_loaded = true;
+                    this.builtin_on = builtin;
                     let m = multiple.unwrap_or_else(|| DEFAULT_LARGE_MULTIPLE.to_string());
                     let k = keywords.unwrap_or_else(|| DEFAULT_FEE_KEYWORDS.to_string());
                     m_state.update(cx, |i, cx| i.set_value(&m, window, cx));
@@ -257,11 +268,16 @@ impl FlagsPage {
             self.toast("Enter a multiple greater than 0.", true, cx);
             return;
         }
+        let builtin = self.builtin_on;
         let db = self.db.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let result = on_db(&db, move |c| {
+            let result = on_db(&db, move |c| -> financi_db::Result<()> {
                 settings::set(c, LARGE_MULTIPLE_KEY, &multiple.to_string())?;
-                settings::set(c, FEE_KEYWORDS_KEY, &keywords)
+                settings::set(c, FEE_KEYWORDS_KEY, &keywords)?;
+                for (kind, on) in BUILTIN_KINDS.iter().zip(builtin) {
+                    set_builtin_flag_enabled(c, kind, on)?;
+                }
+                Ok(())
             })
             .await;
             let _ = this.update_in(cx, |this, _window, cx| {
@@ -275,9 +291,11 @@ impl FlagsPage {
         .detach();
     }
 
-    /// The collapsible AC9 section: a chevron row over an [`inline_form`]
-    /// with the two settings — "Large multiple" (number) and "Fee
-    /// keywords" (comma list) — and **Save**.
+    /// The collapsible *Flag rules* section (036 AC2): a chevron row over
+    /// one row per built-in kind — a [`Switch`], the name, a muted one-liner,
+    /// and the threshold input on the kinds that have one ("Large multiple"
+    /// 120 px on *Unusually large*, "Fee keywords" flexing on *FX and
+    /// fees*) — then right-aligned **Save**.
     fn thresholds_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let head = div()
@@ -293,51 +311,107 @@ impl FlagsPage {
             } else {
                 IconName::ChevronRight
             }))
-            .child("Flag thresholds")
+            .child("Flag rules")
             .on_click(cx.listener(|this, _, window, cx| {
                 this.toggle_thresholds(window, cx);
             }));
+        let page = cx.entity();
+        // One built-in rule row: switch (in a probe div — the queue's
+        // regex-switch pattern), name, muted description, optional input.
+        let rule_row = |i: usize,
+                        kind: &'static str,
+                        title: &'static str,
+                        desc: &'static str,
+                        input: Option<AnyElement>| {
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .debug_selector(move || format!("flags:builtin:{kind}"))
+                        .child(
+                            Switch::new(format!("flags-builtin-{kind}"))
+                                .checked(self.builtin_on[i])
+                                .on_click({
+                                    let page = page.clone();
+                                    move |on: &bool, _window, cx| {
+                                        let on = *on;
+                                        page.update(cx, |this, cx| {
+                                            this.builtin_on[i] = on;
+                                            cx.notify();
+                                        });
+                                    }
+                                }),
+                        ),
+                )
+                .child(div().text_sm().child(title))
+                .child(div().text_xs().text_color(muted).child(desc))
+                .when_some(input, |r, el| r.child(el))
+        };
+        let multiple = v_flex()
+            .w(px(120.))
+            .gap_1()
+            .child(field_label(muted, "Large multiple"))
+            .child(
+                div()
+                    .debug_selector(|| "flags:thresholds-multiple".to_string())
+                    .child(Input::new(&self.threshold_multiple)),
+            )
+            .into_any_element();
+        let keywords = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .child(field_label(muted, "Fee keywords"))
+            .child(
+                div()
+                    .w_full()
+                    .debug_selector(|| "flags:thresholds-keywords".to_string())
+                    .child(Input::new(&self.threshold_keywords)),
+            )
+            .into_any_element();
+        let save = div().w_full().flex().justify_end().child(
+            Button::new("flags-thresholds-save")
+                .label("Save")
+                .primary()
+                .flex_shrink_0()
+                .debug_selector(|| "flags:thresholds-save".to_string())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.save_thresholds(window, cx);
+                })),
+        );
         v_flex()
             .w_full()
             .gap_2()
             .child(head)
             .when(self.thresholds_open, |s| {
                 s.child(
-                    inline_form(cx)
-                        .child(
-                            v_flex()
-                                .w(px(120.))
-                                .gap_1()
-                                .child(field_label(muted, "Large multiple"))
-                                .child(
-                                    div()
-                                        .debug_selector(|| "flags:thresholds-multiple".to_string())
-                                        .child(Input::new(&self.threshold_multiple)),
-                                ),
-                        )
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_1()
-                                .child(field_label(muted, "Fee keywords"))
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .debug_selector(|| "flags:thresholds-keywords".to_string())
-                                        .child(Input::new(&self.threshold_keywords)),
-                                ),
-                        )
-                        .child(
-                            Button::new("flags-thresholds-save")
-                                .label("Save")
-                                .primary()
-                                .flex_shrink_0()
-                                .debug_selector(|| "flags:thresholds-save".to_string())
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.save_thresholds(window, cx);
-                                })),
-                        ),
+                    v_flex()
+                        .w_full()
+                        .gap_2()
+                        .child(rule_row(
+                            0,
+                            "large",
+                            "Unusually large",
+                            "Charges well above the usual",
+                            Some(multiple),
+                        ))
+                        .child(rule_row(
+                            1,
+                            "new_merchant",
+                            "New merchant",
+                            "A merchant's first charge",
+                            None,
+                        ))
+                        .child(rule_row(
+                            2,
+                            "fx_fee",
+                            "FX and fees",
+                            "Foreign use and fee keywords",
+                            Some(keywords),
+                        ))
+                        .child(save),
                 )
             })
             .into_any_element()
@@ -354,8 +428,9 @@ impl FlagsPage {
     }
 
     /// The one `DataList`: a header per non-empty kind, in `KINDS`
-    /// order, over that kind's rows — Date, Merchant, Amount, and the
-    /// detection detail muted as Reason.
+    /// order, then one per custom rule name (036 AC1), over each
+    /// group's rows — Date, Merchant, Amount, and the detection
+    /// detail muted as Reason.
     fn flags_list(&mut self, rows: Vec<FlagRow>, cx: &mut Context<Self>) -> AnyElement {
         // One flat row list for the cells and actions to index, and the
         // list's lines: a group header per non-empty kind followed by
@@ -384,6 +459,41 @@ impl FlagsPage {
                         selector: format!("flags:row:{}", f.id),
                     });
                 }
+            }
+        }
+        // Custom flags (036 AC1): one group per rule name after the
+        // built-ins, rules ordered by name (case-insensitive).
+        let mut rule_names: Vec<&str> = rows
+            .iter()
+            .filter(|f| f.kind == "custom")
+            .filter_map(|f| f.rule_name.as_deref())
+            .collect();
+        rule_names.sort_by_key(|n| n.to_lowercase());
+        rule_names.dedup();
+        for (i, name) in rule_names.iter().enumerate() {
+            let group: Vec<&FlagRow> = rows
+                .iter()
+                .filter(|f| f.kind == "custom" && f.rule_name.as_deref() == Some(name))
+                .collect();
+            let id = (KINDS.len() + i) as i64;
+            let collapsed = self.collapsed.contains(&id);
+            items.push(DataItem::Group {
+                id,
+                collapsed,
+                name: (*name).into(),
+                count: Some(flow::count(group.len() as i64).into()),
+                selector: format!("flags:group:rule:{name}"),
+            });
+            if collapsed {
+                continue;
+            }
+            for f in group {
+                shown.push(f.clone());
+                items.push(DataItem::Row {
+                    id: shown.len() - 1,
+                    selected: false,
+                    selector: format!("flags:row:{}", f.id),
+                });
             }
         }
         let muted = cx.theme().muted_foreground;
@@ -459,7 +569,7 @@ impl FlagsPage {
 impl Render for FlagsPage {
     /// The Flags page (AC6/AC7/AC9): header with the open count and the
     /// *Show dismissed* toggle, one panel holding the grouped list, the
-    /// empty state, and the *Flag thresholds* section under them. No
+    /// empty state, and the *Flag rules* section under them. No
     /// banner (ui-conventions, *Pages*, D8); the sidebar pill carries the
     /// count too.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
